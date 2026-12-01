@@ -270,11 +270,32 @@ export default function DashboardPage() {
             delay={2}
             accent="gold"
             label="Used Metal"
-            value={<AnimatedNumber value={stats?.usedMetal.totalCostRupees || 0} prefix="₹" />}
-            sub={`Au: ${maskWeight(stats?.usedMetal.goldNetWeight || 0, 2, "g")}`}
-            subRight={`Ag: ${maskWeight(stats?.usedMetal.silverNetWeight || 0, 2, "g")}`}
+            value={
+              <div className="space-y-1">
+                <div className="flex items-baseline gap-2">
+                  <span className="text-[11px] font-sans font-bold uppercase tracking-wider text-luxury-gold">
+                    Gold:
+                  </span>
+                  <span className="font-mono text-lg sm:text-xl font-bold text-white">
+                    <AnimatedNumber value={stats?.usedMetal.goldNetWeight || 0} decimals={3} />{" "}
+                    <span className="text-xs font-sans font-normal text-luxury-gold-champagne">g</span>
+                  </span>
+                </div>
+                <div className="flex items-baseline gap-2">
+                  <span className="text-[11px] font-sans font-bold uppercase tracking-wider text-slate-300">
+                    Silver:
+                  </span>
+                  <span className="font-mono text-lg sm:text-xl font-bold text-slate-200">
+                    <AnimatedNumber value={stats?.usedMetal.silverNetWeight || 0} decimals={3} />{" "}
+                    <span className="text-xs font-sans font-normal text-slate-400">g</span>
+                  </span>
+                </div>
+              </div>
+            }
+            sub={`Total: ${maskWeight((stats?.usedMetal.goldNetWeight || 0) + (stats?.usedMetal.silverNetWeight || 0), 3, " g")}`}
+            subRight={`${maskCount(stats?.usedMetal.totalCount || 0)} Vouchers`}
             link="/used-metal"
-            linkLabel={`${maskCount(stats?.usedMetal.totalCount || 0)} Vouchers`}
+            linkLabel="Open Used Metal"
             icon={RefreshCw}
             iconBg="bg-luxury-gold/15 border border-luxury-gold/30 text-luxury-gold"
           />
