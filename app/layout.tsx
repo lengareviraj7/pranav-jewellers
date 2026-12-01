@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { AuthProvider } from "@/components/AuthContext";
 import { ThemeProvider } from "@/components/ThemeContext";
+import { PrivacyProvider } from "@/components/PrivacyContext";
 import AppShell from "@/components/AppShell";
 import KeyboardNavigation from "@/components/KeyboardNavigation";
 
@@ -54,6 +55,9 @@ export default function RootLayout({
                   document.documentElement.classList.remove('light');
                   document.documentElement.classList.add('dark');
                 }
+                if (localStorage.getItem('sj_hide_numbers') === '1') {
+                  document.documentElement.classList.add('privacy-mode');
+                }
               } catch (_) {}
             `,
           }}
@@ -63,12 +67,14 @@ export default function RootLayout({
         {/* Subtle Luxury Ambient Background Light */}
         <div className="fixed inset-0 pointer-events-none z-0 ambient-bg" />
         <ThemeProvider>
-          <AuthProvider>
-            <KeyboardNavigation />
-            <div className="relative z-10 min-h-[100dvh] h-[100dvh] overflow-hidden">
-              <AppShell>{children}</AppShell>
-            </div>
-          </AuthProvider>
+          <PrivacyProvider>
+            <AuthProvider>
+              <KeyboardNavigation />
+              <div className="relative z-10 min-h-[100dvh] h-[100dvh] overflow-hidden">
+                <AppShell>{children}</AppShell>
+              </div>
+            </AuthProvider>
+          </PrivacyProvider>
         </ThemeProvider>
       </body>
     </html>

@@ -24,6 +24,7 @@ import {
   ShoppingBag,
 } from "lucide-react";
 import { TiltCard, AnimatedNumber } from "@/components/Motion";
+import { usePrivacy } from "@/components/PrivacyContext";
 import CustomerKhataModal, { KhataCustomer } from "@/components/CustomerKhataModal";
 
 interface SaleRecord {
@@ -66,6 +67,7 @@ interface SaleRecord {
 }
 
 export default function UdhariPage() {
+  const { maskINR } = usePrivacy();
   const [sales, setSales] = useState<SaleRecord[]>([]);
   const [metrics, setMetrics] = useState({
     totalSalesCount: 0,
@@ -496,12 +498,12 @@ export default function UdhariPage() {
 
                       {/* Bill Value */}
                       <td className="px-4 py-3 text-right font-bold text-white font-mono tabular-nums">
-                        ₹{sp.toLocaleString("en-IN")}
+                        {maskINR(sp)}
                       </td>
 
                       {/* Paid So Far */}
                       <td className="px-4 py-3 text-right text-emerald-400 font-medium font-mono tabular-nums">
-                        ₹{paid.toLocaleString("en-IN")}
+                        {maskINR(paid)}
                       </td>
 
                       {/* Pending Udhari */}
@@ -509,7 +511,7 @@ export default function UdhariPage() {
                         {balance > 0 ? (
                           <div className="inline-block rounded-xl bg-rose-950/40 border border-rose-500/40 px-2.5 py-1 text-right">
                             <span className="font-mono tabular-nums font-bold text-rose-300 text-sm">
-                              ₹{balance.toLocaleString("en-IN")}
+                              {maskINR(balance)}
                             </span>
                             <span className="block text-[9px] uppercase tracking-wider text-rose-400/80 font-bold">
                               Due

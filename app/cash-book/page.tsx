@@ -19,6 +19,7 @@ import {
   FileText,
 } from "lucide-react";
 import { TiltCard, AnimatedNumber } from "@/components/Motion";
+import { usePrivacy } from "@/components/PrivacyContext";
 
 interface CashTransaction {
   _id: string;
@@ -33,6 +34,7 @@ interface CashTransaction {
 }
 
 export default function CashBookPage() {
+  const { maskINR } = usePrivacy();
   const [transactions, setTransactions] = useState<CashTransaction[]>([]);
   const [metrics, setMetrics] = useState({
     totalCashInHandRupees: 0,
@@ -400,11 +402,11 @@ export default function CashBookPage() {
                       </td>
 
                       <td className="px-4 py-3 text-right font-bold text-emerald-400 font-mono tabular-nums">
-                        {t.transactionType === "credit" ? `+₹${amt.toLocaleString("en-IN")}` : "—"}
+                        {t.transactionType === "credit" ? `+${maskINR(amt)}` : "—"}
                       </td>
 
                       <td className="px-4 py-3 text-right font-bold text-red-400 font-mono tabular-nums">
-                        {t.transactionType === "debit" ? `-₹${amt.toLocaleString("en-IN")}` : "—"}
+                        {t.transactionType === "debit" ? `-${maskINR(amt)}` : "—"}
                       </td>
                     </tr>
                   );

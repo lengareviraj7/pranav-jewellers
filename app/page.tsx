@@ -18,6 +18,7 @@ import {
   BookOpen,
 } from "lucide-react";
 import { TiltCard, AnimatedNumber, GlassCard, PulseDot } from "@/components/Motion";
+import { usePrivacy } from "@/components/PrivacyContext";
 
 interface DashboardStats {
   gold: {
@@ -147,6 +148,7 @@ function KpiCard({
 }
 
 export default function DashboardPage() {
+  const { hideNumbers, maskINR, maskWeight, maskCount } = usePrivacy();
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -245,10 +247,10 @@ export default function DashboardPage() {
             accent="gold"
             label="Gold Stock"
             value={<><AnimatedNumber value={stats?.gold.netWeight || 0} decimals={3} /> <span className="text-sm font-sans font-normal text-luxury-gold-champagne">g net</span></>}
-            sub={`Gross: ${(stats?.gold.grossWeight || 0).toFixed(3)} g`}
-            subRight={`${stats?.gold.pieces || 0} pcs`}
+            sub={`Gross: ${maskWeight(stats?.gold.grossWeight || 0, 3, " g")}`}
+            subRight={maskCount(stats?.gold.pieces || 0, " pcs")}
             link="/gold"
-            linkLabel={`${stats?.gold.categoryCount || 0} Categories`}
+            linkLabel={`${maskCount(stats?.gold.categoryCount || 0)} Categories`}
             icon={Coins}
             iconBg="bg-luxury-gold/15 border border-luxury-gold/30 text-luxury-gold"
           />
@@ -257,10 +259,10 @@ export default function DashboardPage() {
             accent="silver"
             label="Silver Stock"
             value={<><AnimatedNumber value={stats?.silver.netWeight || 0} decimals={3} /> <span className="text-sm font-sans font-normal text-slate-400">g net</span></>}
-            sub={`Gross: ${(stats?.silver.grossWeight || 0).toFixed(3)} g`}
-            subRight={`${stats?.silver.pieces || 0} pcs`}
+            sub={`Gross: ${maskWeight(stats?.silver.grossWeight || 0, 3, " g")}`}
+            subRight={maskCount(stats?.silver.pieces || 0, " pcs")}
             link="/silver"
-            linkLabel={`${stats?.silver.categoryCount || 0} Categories`}
+            linkLabel={`${maskCount(stats?.silver.categoryCount || 0)} Categories`}
             icon={Gem}
             iconBg="bg-slate-400/15 border border-slate-400/30 text-slate-300"
           />
@@ -269,10 +271,10 @@ export default function DashboardPage() {
             accent="gold"
             label="Used Metal"
             value={<AnimatedNumber value={stats?.usedMetal.totalCostRupees || 0} prefix="₹" />}
-            sub={`Au: ${(stats?.usedMetal.goldNetWeight || 0).toFixed(2)}g`}
-            subRight={`Ag: ${(stats?.usedMetal.silverNetWeight || 0).toFixed(2)}g`}
+            sub={`Au: ${maskWeight(stats?.usedMetal.goldNetWeight || 0, 2, "g")}`}
+            subRight={`Ag: ${maskWeight(stats?.usedMetal.silverNetWeight || 0, 2, "g")}`}
             link="/used-metal"
-            linkLabel={`${stats?.usedMetal.totalCount || 0} Vouchers`}
+            linkLabel={`${maskCount(stats?.usedMetal.totalCount || 0)} Vouchers`}
             icon={RefreshCw}
             iconBg="bg-luxury-gold/15 border border-luxury-gold/30 text-luxury-gold"
           />
@@ -281,10 +283,10 @@ export default function DashboardPage() {
             accent="amber"
             label="Finance Outstanding"
             value={<AnimatedNumber value={stats?.finance.totalDueRupees || 0} prefix="₹" />}
-            sub={`Principal: ₹${(stats?.finance.outstandingPrincipalRupees || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`}
-            subRight={<span className="text-amber-400">+₹{(stats?.finance.accruedInterestRupees || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })} int</span>}
+            sub={`Principal: ${maskINR(stats?.finance.outstandingPrincipalRupees || 0)}`}
+            subRight={<span className="text-amber-400">+{maskINR(stats?.finance.accruedInterestRupees || 0)} int</span>}
             link="/finance"
-            linkLabel={`${stats?.finance.activeLoansCount || 0} Active Loans`}
+            linkLabel={`${maskCount(stats?.finance.activeLoansCount || 0)} Active Loans`}
             icon={Landmark}
             iconBg="bg-amber-500/15 border border-amber-500/30 text-amber-400"
           />
@@ -318,7 +320,7 @@ export default function DashboardPage() {
             accent="emerald"
             label="Realized Profit"
             value={<span className="text-emerald-400">+<AnimatedNumber value={counter?.totalProfitRupees || 0} prefix="₹" /></span>}
-            sub={`${counter?.totalSalesCount || 0} sales logged`}
+            sub={`${maskCount(counter?.totalSalesCount || 0)} sales logged`}
             link="/profit-loss"
             linkLabel="Profit & Loss Report"
             icon={TrendingUp}
@@ -358,7 +360,7 @@ export default function DashboardPage() {
             </div>
             <div>
               <p className="text-[13px] font-bold text-amber-200">
-                Action Required — {stats?.finance.overdueCount} Finance Accounts Past Maturity
+                Action Required — {maskCount(stats?.finance.overdueCount)} Finance Accounts Past Maturity
               </p>
               <p className="mt-0.5 text-[11px] text-amber-300/80">
                 Review overdue client pledges and calculate updated compound dues.
@@ -461,7 +463,14 @@ export default function DashboardPage() {
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="text-[11px] font-semibold text-white truncate">{act.title}</p>
-                      <p className="text-[10px] text-luxury-muted mt-0.5 truncate">{act.subtitle}</p>
+                      <p className="text-[10px] text-luxury-muted mt-0.5 truncate">
+                        {hideNumbers
+                          ? act.subtitle
+                              .replace(/₹[\d,]+(?:\.\d+)?/g, "₹****")
+                              .replace(/[+-]?\d+(?:\.\d+)?\s*g\b/gi, "****g")
+                              .replace(/[+-]?\d+\s*pcs\b/gi, "**** pcs")
+                          : act.subtitle}
+                      </p>
                       <p className="text-[9px] text-luxury-gold font-medium mt-1">{dateStr}</p>
                     </div>
                   </div>

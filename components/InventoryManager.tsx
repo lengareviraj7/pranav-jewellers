@@ -30,6 +30,7 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { TiltCard, AnimatedNumber } from "@/components/Motion";
+import { usePrivacy } from "@/components/PrivacyContext";
 import CustomerHistoryModal from "@/components/CustomerHistoryModal";
 
 interface Category {
@@ -80,6 +81,7 @@ export default function InventoryManager({
   subtitle,
   purityOptions,
 }: InventoryManagerProps) {
+  const { maskINR, maskWeight, maskCount } = usePrivacy();
   const [categories, setCategories] = useState<Category[]>([]);
   const [items, setItems] = useState<InventoryItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -1030,7 +1032,7 @@ export default function InventoryManager({
               >
                 <span>{cat.name}</span>
                 <span className="ml-2 text-[10px] opacity-80">
-                  {cat.totalNetWeight.toFixed(2)}g ({cat.totalPieces} pcs)
+                  {maskWeight(cat.totalNetWeight, 2, "g")} ({maskCount(cat.totalPieces, " pcs")})
                 </span>
               </button>
 
@@ -1278,11 +1280,11 @@ export default function InventoryManager({
                           {item.purity}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-right font-medium text-white/90 font-mono tabular-nums">{item.quantity}</td>
-                      <td className="px-4 py-3 text-right text-white/90 font-mono tabular-nums">{item.grossWeight.toFixed(3)}g</td>
-                      <td className="px-4 py-3 text-right text-luxury-muted font-mono tabular-nums">{item.stoneWeight.toFixed(3)}g</td>
+                      <td className="px-4 py-3 text-right font-medium text-white/90 font-mono tabular-nums">{maskCount(item.quantity)}</td>
+                      <td className="px-4 py-3 text-right text-white/90 font-mono tabular-nums">{maskWeight(item.grossWeight, 3, "g")}</td>
+                      <td className="px-4 py-3 text-right text-luxury-muted font-mono tabular-nums">{maskWeight(item.stoneWeight, 3, "g")}</td>
                       <td className="px-4 py-3 text-right font-bold text-luxury-gold-bright font-mono tabular-nums">
-                        <div>{item.netWeight.toFixed(3)}g</div>
+                        <div>{maskWeight(item.netWeight, 3, "g")}</div>
                         {isWeightSearchActive && (item as any).diffMg !== undefined && (
                           <span
                             className={`inline-block text-[9px] px-1.5 py-0.5 rounded font-mono font-bold mt-0.5 ${(item as any).diffMg === 0

@@ -16,6 +16,7 @@ import {
   Layers,
 } from "lucide-react";
 import { TiltCard, AnimatedNumber, GlassCard } from "@/components/Motion";
+import { usePrivacy } from "@/components/PrivacyContext";
 
 interface WeightSearchResult {
   _id: string;
@@ -36,6 +37,7 @@ interface WeightSearchResult {
 }
 
 export default function WeightSearchPage() {
+  const { maskWeight, maskCount } = usePrivacy();
   const [categories, setCategories] = useState<any[]>([]);
   const [metalType, setMetalType] = useState<string>("all");
   const [categoryId, setCategoryId] = useState<string>("");
@@ -315,12 +317,12 @@ export default function WeightSearchPage() {
 
                       {/* Net Weight */}
                       <td className="px-4 py-3 text-right font-mono font-bold text-white">
-                        {item.netWeight.toFixed(3)} g
+                        {maskWeight(item.netWeight, 3, " g")}
                       </td>
 
                       {/* Gross Weight */}
                       <td className="px-4 py-3 text-right font-mono text-luxury-muted">
-                        {item.grossWeight.toFixed(3)} g
+                        {maskWeight(item.grossWeight, 3, " g")}
                       </td>
 
                       {/* Weight Difference Label */}
@@ -339,7 +341,7 @@ export default function WeightSearchPage() {
                       </td>
 
                       {/* Quantity */}
-                      <td className="px-4 py-3 text-center font-mono text-white/80">{item.quantity} pc</td>
+                      <td className="px-4 py-3 text-center font-mono text-white/80">{maskCount(item.quantity, " pc")}</td>
 
                       {/* Select into Counter Billing Button */}
                       <td className="px-4 py-3 text-right">

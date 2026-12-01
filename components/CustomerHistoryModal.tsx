@@ -15,6 +15,7 @@ import {
   AlertCircle,
   FileSpreadsheet,
 } from "lucide-react";
+import { usePrivacy } from "./PrivacyContext";
 
 interface PaymentItem {
   amountPaise: number;
@@ -72,6 +73,7 @@ export default function CustomerHistoryModal({
   customerPhone,
   customerName,
 }: CustomerHistoryModalProps) {
+  const { maskINR, maskWeight, maskCount } = usePrivacy();
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<CustomerDetails | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -199,19 +201,19 @@ export default function CustomerHistoryModal({
                 <div className="rounded-xl bg-white/5 p-2.5 border border-white/10">
                   <span className="text-[10px] uppercase font-bold text-luxury-muted block">Purchases</span>
                   <p className="font-mono text-sm font-bold text-white mt-0.5">
-                    {data?.totalPurchasesCount || 0} bills
+                    {maskCount(data?.totalPurchasesCount || 0, " bills")}
                   </p>
                 </div>
                 <div className="rounded-xl bg-white/5 p-2.5 border border-white/10">
                   <span className="text-[10px] uppercase font-bold text-luxury-muted block">Lifetime Billed</span>
                   <p className="font-mono text-sm font-bold text-white mt-0.5">
-                    ₹{totalBilledRupees.toLocaleString("en-IN")}
+                    {maskINR(totalBilledRupees)}
                   </p>
                 </div>
                 <div className="rounded-xl bg-emerald-950/30 p-2.5 border border-emerald-500/20">
                   <span className="text-[10px] uppercase font-bold text-emerald-300 block">Total Paid</span>
                   <p className="font-mono text-sm font-bold text-emerald-400 mt-0.5">
-                    ₹{totalPaidRupees.toLocaleString("en-IN")}
+                    {maskINR(totalPaidRupees)}
                   </p>
                 </div>
                 <div
@@ -225,7 +227,7 @@ export default function CustomerHistoryModal({
                     {totalDueRupees > 0 ? "Pending Udhari" : "Balance Due"}
                   </span>
                   <p className="font-mono text-sm font-bold mt-0.5">
-                    ₹{totalDueRupees.toLocaleString("en-IN")}
+                    {maskINR(totalDueRupees)}
                   </p>
                 </div>
               </div>
@@ -238,7 +240,7 @@ export default function CustomerHistoryModal({
                     <span>Customer Advance Deposit Credit (अॅडव्हान्स जमा):</span>
                   </div>
                   <span className="font-mono text-sm font-bold text-amber-200">
-                    ₹{((data?.advanceBalancePaise || 0) / 100).toLocaleString("en-IN")}
+                    {maskINR((data?.advanceBalancePaise || 0) / 100)}
                   </span>
                 </div>
               )}
@@ -301,7 +303,7 @@ export default function CustomerHistoryModal({
                               {sale.paymentStatus}
                             </span>
                             <span className="font-mono text-xs font-bold text-white">
-                              ₹{sPrice.toLocaleString("en-IN")}
+                              {maskINR(sPrice)}
                             </span>
                           </div>
                         </div>
@@ -320,7 +322,7 @@ export default function CustomerHistoryModal({
                                     {line.quantitySold || 1}x {line.itemName} ({line.purity || "22K"})
                                   </span>
                                   <span className="font-mono">
-                                    {line.netWeightSold ? `${line.netWeightSold.toFixed(3)}g net` : ""}
+                                    {line.netWeightSold ? `${maskWeight(line.netWeightSold, 3, "g")} net` : ""}
                                   </span>
                                 </div>
                               ))}
@@ -331,11 +333,11 @@ export default function CustomerHistoryModal({
                         {/* Breakdown: Paid vs Udhari Due */}
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] border-t border-white/[0.04]">
                           <span className="text-emerald-400 font-mono">
-                            Paid: ₹{sPaid.toLocaleString("en-IN")}
+                            Paid: {maskINR(sPaid)}
                           </span>
                           {sBal > 0 ? (
                             <span className="text-rose-400 font-mono font-bold">
-                              Due: ₹{sBal.toLocaleString("en-IN")}{" "}
+                              Due: {maskINR(sBal)}{" "}
                               {sale.dueDate && (
                                 <span className="text-[10px] text-luxury-muted font-normal">
                                   (Promise: {new Date(sale.dueDate).toLocaleDateString("en-IN", { day: "numeric", month: "short" })})
@@ -366,7 +368,7 @@ export default function CustomerHistoryModal({
                                   {p.notes && ` (${p.notes})`}
                                 </span>
                                 <span className="font-bold text-emerald-400">
-                                  +₹{(p.amountPaise / 100).toLocaleString("en-IN")}
+                                  +{maskINR(p.amountPaise / 100)}
                                 </span>
                               </div>
                             ))}

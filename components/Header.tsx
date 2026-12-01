@@ -3,7 +3,8 @@
 import React, { useEffect, useState } from "react";
 import { useAuth } from "./AuthContext";
 import { useTheme } from "./ThemeContext";
-import { Clock, Plus, LogOut, Shield, Menu, Sun, Moon } from "lucide-react";
+import { usePrivacy } from "./PrivacyContext";
+import { Clock, Plus, LogOut, Shield, Menu, Sun, Moon, Eye, EyeOff } from "lucide-react";
 
 interface HeaderProps {
   onOpenQuickAction: () => void;
@@ -13,6 +14,7 @@ interface HeaderProps {
 export default function Header({ onOpenQuickAction, onToggleSidebar }: HeaderProps) {
   const { user, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
+  const { hideNumbers, toggleHideNumbers, isUpdating: isPrivacyUpdating } = usePrivacy();
   const [istTime, setIstTime] = useState<string>("");
 
   useEffect(() => {
@@ -68,6 +70,35 @@ export default function Header({ onOpenQuickAction, onToggleSidebar }: HeaderPro
 
       {/* Right: time + actions */}
       <div className="flex items-center gap-1.5 sm:gap-3.5 shrink-0">
+        {/* One-Click Hide / Show Numbers Toggle */}
+        <button
+          onClick={() => toggleHideNumbers()}
+          disabled={isPrivacyUpdating}
+          type="button"
+          title={
+            hideNumbers
+              ? "Hide Numbers Mode is ON (amounts & weights masked everywhere) — Click to show real figures"
+              : "Hide Numbers Mode (mask all amounts, weights & Excel exports with ****)"
+          }
+          className={`btn-3d flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 sm:px-3 text-[11px] font-bold shadow-xs transition-all backdrop-blur-md cursor-pointer disabled:opacity-60 ${
+            hideNumbers
+              ? "border-rose-500/60 bg-rose-500/20 text-rose-300 hover:bg-rose-500/30 shadow-[0_0_12px_rgba(244,63,94,0.25)]"
+              : "border-luxury-gold/35 bg-white/[0.04] text-luxury-gold-champagne hover:border-luxury-gold hover:text-white"
+          }`}
+        >
+          {hideNumbers ? (
+            <>
+              <EyeOff className="h-3.5 w-3.5 text-rose-400 shrink-0" />
+              <span className="hidden md:inline whitespace-nowrap">Hidden • Show</span>
+            </>
+          ) : (
+            <>
+              <Eye className="h-3.5 w-3.5 text-luxury-gold shrink-0" />
+              <span className="hidden md:inline whitespace-nowrap">Hide Numbers</span>
+            </>
+          )}
+        </button>
+
         {/* Day / Night Mode Toggle */}
         <button
           onClick={toggleTheme}

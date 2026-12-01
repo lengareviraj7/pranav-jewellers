@@ -27,6 +27,7 @@ import {
   BookOpen,
 } from "lucide-react";
 import { TiltCard, AnimatedNumber } from "@/components/Motion";
+import { usePrivacy } from "@/components/PrivacyContext";
 import CustomerKhataModal, { KhataCustomer } from "@/components/CustomerKhataModal";
 
 interface SaleRecord {
@@ -69,6 +70,7 @@ interface SaleRecord {
 }
 
 export default function SalesPage() {
+  const { maskINR, maskWeight, maskCount } = usePrivacy();
   const [sales, setSales] = useState<SaleRecord[]>([]);
   const [metrics, setMetrics] = useState({
     totalSalesCount: 0,
@@ -602,12 +604,12 @@ export default function SalesPage() {
                       </td>
 
                       <td className="px-4 py-3 text-right">
-                        <span className="font-medium text-white font-mono tabular-nums">{s.quantitySold} pc</span>
-                        <p className="text-[10px] font-mono tabular-nums text-luxury-gold-champagne">{s.netWeightSold.toFixed(3)}g net</p>
+                        <span className="font-medium text-white font-mono tabular-nums">{maskCount(s.quantitySold, " pc")}</span>
+                        <p className="text-[10px] font-mono tabular-nums text-luxury-gold-champagne">{maskWeight(s.netWeightSold, 3, "g")} net</p>
                       </td>
 
                       <td className="px-4 py-3 text-right font-bold text-white font-mono tabular-nums">
-                        ₹{sp.toLocaleString("en-IN")}
+                        {maskINR(sp)}
                       </td>
 
                       <td className="px-4 py-3 text-right">
@@ -616,7 +618,7 @@ export default function SalesPage() {
                             profit >= 0 ? "text-emerald-400" : "text-red-400"
                           }`}
                         >
-                          {profit >= 0 ? `+₹${profit.toLocaleString("en-IN")}` : `-₹${Math.abs(profit).toLocaleString("en-IN")}`}
+                          {profit >= 0 ? `+${maskINR(profit)}` : `-${maskINR(Math.abs(profit))}`}
                         </span>
                       </td>
 
@@ -627,9 +629,9 @@ export default function SalesPage() {
                               Split
                             </span>
                             <span className="text-[9px] text-luxury-muted font-mono">
-                              {s.splitPayments?.cashPaise ? `C:₹${(s.splitPayments.cashPaise / 100).toLocaleString("en-IN")} ` : ""}
-                              {s.splitPayments?.onlinePaise ? `O:₹${(s.splitPayments.onlinePaise / 100).toLocaleString("en-IN")} ` : ""}
-                              {s.splitPayments?.advancePaise ? `Adv:₹${(s.splitPayments.advancePaise / 100).toLocaleString("en-IN")}` : ""}
+                              {s.splitPayments?.cashPaise ? `C:${maskINR(s.splitPayments.cashPaise / 100)} ` : ""}
+                              {s.splitPayments?.onlinePaise ? `O:${maskINR(s.splitPayments.onlinePaise / 100)} ` : ""}
+                              {s.splitPayments?.advancePaise ? `Adv:${maskINR(s.splitPayments.advancePaise / 100)}` : ""}
                             </span>
                           </div>
                         ) : s.paymentMode === "advance" ? (
@@ -651,10 +653,10 @@ export default function SalesPage() {
                         {balance > 0 ? (
                           <div className="flex flex-col items-center gap-0.5">
                             <span className="rounded-md bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-300 border border-amber-500/40">
-                              Udhari: ₹{balance.toLocaleString("en-IN")}
+                              Udhari: {maskINR(balance)}
                             </span>
                             <span className="text-[9px] text-emerald-400 font-mono">
-                              Paid: ₹{paid.toLocaleString("en-IN")}
+                              Paid: {maskINR(paid)}
                             </span>
                           </div>
                         ) : (

@@ -20,6 +20,7 @@ import {
   FileCheck,
 } from "lucide-react";
 import { TiltCard, AnimatedNumber } from "@/components/Motion";
+import { usePrivacy } from "@/components/PrivacyContext";
 
 interface StocktakeSession {
   _id: string;
@@ -74,6 +75,7 @@ interface StocktakeLine {
 }
 
 export default function MonthlyStockCheckingPage() {
+  const { maskWeight, maskCount } = usePrivacy();
   const [session, setSession] = useState<StocktakeSession | null>(null);
   const [lines, setLines] = useState<StocktakeLine[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -557,7 +559,7 @@ export default function MonthlyStockCheckingPage() {
           </div>
           <p className="mt-2 font-serif text-2xl font-bold text-emerald-400">
             <AnimatedNumber value={checkedPieces} />{" "}
-            <span className="text-xs font-sans font-normal text-luxury-muted">/ {totalPieces} pcs</span>
+            <span className="text-xs font-sans font-normal text-luxury-muted">/ {maskCount(totalPieces, " pcs")}</span>
           </p>
           {/* Visual Progress Bar */}
           <div className="mt-2 h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
@@ -580,7 +582,7 @@ export default function MonthlyStockCheckingPage() {
           <p className="mt-2 font-serif text-2xl font-bold text-luxury-gold-bright">
             <AnimatedNumber value={checkedNetWeight} decimals={3} />{" "}
             <span className="text-xs font-sans font-normal text-luxury-muted">
-              / {totalNetWeight.toFixed(3)}g
+              / {maskWeight(totalNetWeight, 3, "g")}
             </span>
           </p>
           <span className="text-[11px] text-luxury-muted mt-1 block">Confirmed physical metal weight</span>
@@ -620,7 +622,7 @@ export default function MonthlyStockCheckingPage() {
             >
               <span>{cat.name}</span>
               <span className="ml-2 text-[10px] opacity-80">
-                {cat.netWeight.toFixed(2)}g ({cat.count} pcs)
+                {maskWeight(cat.netWeight, 2, "g")} ({maskCount(cat.count, " pcs")})
               </span>
             </button>
           ))}
@@ -974,22 +976,22 @@ export default function MonthlyStockCheckingPage() {
 
                       {/* 6. Quantity */}
                       <td className="px-4 py-3 text-right font-medium text-white/90 font-mono tabular-nums">
-                        {line.expectedQuantity}
+                        {maskCount(line.expectedQuantity)}
                       </td>
 
                       {/* 7. Gross Weight */}
                       <td className="px-4 py-3 text-right text-white/90 font-mono tabular-nums">
-                        {line.expectedGrossWeight.toFixed(3)}g
+                        {maskWeight(line.expectedGrossWeight, 3, "g")}
                       </td>
 
                       {/* 8. Stone Weight */}
                       <td className="px-4 py-3 text-right text-luxury-muted font-mono tabular-nums">
-                        {stoneWeight.toFixed(3)}g
+                        {maskWeight(stoneWeight, 3, "g")}
                       </td>
 
                       {/* 9. Net Weight + Proximity badge */}
                       <td className="px-4 py-3 text-right font-bold text-luxury-gold-bright font-mono tabular-nums">
-                        <div>{line.expectedNetWeight.toFixed(3)}g</div>
+                        <div>{maskWeight(line.expectedNetWeight, 3, "g")}</div>
                         {isWeightSearchActive && line.diffMg !== undefined && (
                           <span
                             className={`inline-block text-[9px] px-1.5 py-0.5 rounded font-mono font-bold mt-0.5 ${

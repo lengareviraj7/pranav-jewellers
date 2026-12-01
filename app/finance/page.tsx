@@ -38,6 +38,7 @@ import {
   formatINR,
 } from "@/lib/mortgage-engine";
 import { TiltCard, AnimatedNumber } from "@/components/Motion";
+import { usePrivacy } from "@/components/PrivacyContext";
 import CustomerKhataModal, { KhataCustomer } from "@/components/CustomerKhataModal";
 
 interface Customer {
@@ -83,6 +84,7 @@ interface FinanceLoan {
 }
 
 function FinanceDashboardContent() {
+  const { maskINR, maskWeight, maskCount } = usePrivacy();
   const searchParams = useSearchParams();
   const urlPhone = searchParams.get("phone");
 
@@ -681,7 +683,7 @@ function FinanceDashboardContent() {
                   {c.label}
                 </span>
                 <span className={`text-[10px] font-mono font-bold ${isRateActive ? "text-luxury-gold animate-pulse" : "text-luxury-gold"}`}>
-                  {c.count} acc
+                  {maskCount(c.count)} acc
                 </span>
               </div>
               <p
@@ -689,7 +691,7 @@ function FinanceDashboardContent() {
                   c.highlight ? "text-luxury-gold-bright" : isRateActive ? "text-luxury-gold" : "text-white"
                 }`}
               >
-                ₹{Math.round(c.amount).toLocaleString("en-IN")}
+                {maskINR(c.amount)}
               </p>
               <p className="text-[9px] text-neutral-400 mt-0.5">
                 {c.rate ? `${c.rate}% per month` : "Overall active capital"}
@@ -972,10 +974,10 @@ function FinanceDashboardContent() {
                       <div className="text-right shrink-0 flex items-center gap-2">
                         <div>
                           <span className="font-mono text-xs font-bold text-amber-300 block">
-                            ₹{Math.round(totalLoanAmt).toLocaleString("en-IN")}
+                            {maskINR(totalLoanAmt)}
                           </span>
                           <span className="text-[10px] text-neutral-400">
-                            {cLoans.length} loan(s)
+                            {maskCount(cLoans.length)} loan(s)
                           </span>
                         </div>
                         <button
@@ -1072,24 +1074,24 @@ function FinanceDashboardContent() {
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
                   <div className="rounded-xl bg-black/40 border border-white/[0.06] p-2.5">
                     <span className="text-[10px] uppercase font-bold text-neutral-400 block">Total Accounts</span>
-                    <span className="font-mono text-sm font-bold text-white">{filteredCategoryLoans.length} items</span>
+                    <span className="font-mono text-sm font-bold text-white">{maskCount(filteredCategoryLoans.length, " items")}</span>
                   </div>
                   <div className="rounded-xl bg-black/40 border border-white/[0.06] p-2.5">
                     <span className="text-[10px] uppercase font-bold text-amber-300 block">Total Principal (मुद्दल)</span>
                     <span className="font-mono text-sm font-bold text-amber-300">
-                      ₹{Math.round(filteredCategoryLoans.reduce((sum: number, l: any) => sum + (l.currentOutstandingPrincipalRupees || l.originalPrincipalRupees || 0), 0)).toLocaleString("en-IN")}
+                      {maskINR(filteredCategoryLoans.reduce((sum: number, l: any) => sum + (l.currentOutstandingPrincipalRupees || l.originalPrincipalRupees || 0), 0))}
                     </span>
                   </div>
                   <div className="rounded-xl bg-black/40 border border-white/[0.06] p-2.5">
                     <span className="text-[10px] uppercase font-bold text-rose-300 block">Accrued Interest (व्याज)</span>
                     <span className="font-mono text-sm font-bold text-rose-300">
-                      ₹{Math.round(filteredCategoryLoans.reduce((sum: number, l: any) => sum + (l.accruedInterestRupees || 0), 0)).toLocaleString("en-IN")}
+                      {maskINR(filteredCategoryLoans.reduce((sum: number, l: any) => sum + (l.accruedInterestRupees || 0), 0))}
                     </span>
                   </div>
                   <div className="rounded-xl bg-black/40 border border-white/[0.06] p-2.5">
                     <span className="text-[10px] uppercase font-bold text-emerald-400 block">Total Dues (एकूण बाकी)</span>
                     <span className="font-mono text-sm font-bold text-emerald-400">
-                      ₹{Math.round(filteredCategoryLoans.reduce((sum: number, l: any) => sum + (l.totalDueRupees || (l.currentOutstandingPrincipalRupees || l.originalPrincipalRupees || 0)), 0)).toLocaleString("en-IN")}
+                      {maskINR(filteredCategoryLoans.reduce((sum: number, l: any) => sum + (l.totalDueRupees || (l.currentOutstandingPrincipalRupees || l.originalPrincipalRupees || 0)), 0))}
                     </span>
                   </div>
                 </div>
@@ -1225,22 +1227,22 @@ function FinanceDashboardContent() {
 
                               {/* Weight */}
                               <td className="px-3.5 py-3 text-right font-mono text-neutral-300">
-                                {primaryItem?.grossWeight ? `${primaryItem.grossWeight.toFixed(3)}g` : "—"}
+                                {primaryItem?.grossWeight ? maskWeight(primaryItem.grossWeight, 3, "g") : "—"}
                               </td>
 
                               {/* Principal */}
                               <td className="px-3.5 py-3 text-right font-mono font-bold text-amber-300">
-                                ₹{Math.round(principal).toLocaleString("en-IN")}
+                                {maskINR(principal)}
                               </td>
 
                               {/* Interest */}
                               <td className="px-3.5 py-3 text-right font-mono text-rose-300">
-                                ₹{Math.round(interest).toLocaleString("en-IN")}
+                                {maskINR(interest)}
                               </td>
 
                               {/* Total Due */}
                               <td className="px-3.5 py-3 text-right font-mono font-bold text-white">
-                                ₹{Math.round(total).toLocaleString("en-IN")}
+                                {maskINR(total)}
                               </td>
 
                               {/* Due Date & Status */}
@@ -1742,18 +1744,18 @@ function FinanceDashboardContent() {
 
                               {/* वजन (Weight) */}
                               <td className="px-3.5 py-3 text-right font-mono font-bold text-white">
-                                {loan.totalPledgedGrossWeight.toFixed(3)}g
+                                {maskWeight(loan.totalPledgedGrossWeight, 3, "g")}
                               </td>
 
                               {/* Amt (मुद्दल) */}
                               <td className="px-3.5 py-3 text-right font-mono font-bold text-amber-300">
-                                ₹{Math.round(loan.originalPrincipalRupees).toLocaleString("en-IN")}
+                                {maskINR(loan.originalPrincipalRupees)}
                               </td>
 
                               {/* व्याज (Interest) */}
                               <td className="px-3.5 py-3 text-right">
                                 <span className="font-mono font-bold text-rose-300 block">
-                                  ₹{interest.toLocaleString("en-IN")}
+                                  {maskINR(interest)}
                                 </span>
                                 {elapsedDesc && (
                                   <span className="text-[9px] font-mono text-neutral-400 block truncate max-w-[120px] ml-auto" title={elapsedDesc}>
@@ -1764,19 +1766,19 @@ function FinanceDashboardContent() {
 
                               {/* Total (मुद्दल + व्याज) */}
                               <td className="px-3.5 py-3 text-right font-mono font-bold text-white">
-                                ₹{total.toLocaleString("en-IN")}
+                                {maskINR(total)}
                               </td>
 
                               {/* जमा (Paid so far) */}
                               <td className="px-3.5 py-3 text-right font-mono font-bold text-emerald-400">
-                                ₹{paid.toLocaleString("en-IN")}
+                                {maskINR(paid)}
                               </td>
 
                               {/* बाकी (Net Balance Due) */}
                               <td className="px-3.5 py-3 text-right">
                                 {remainingBalance > 0 ? (
                                   <span className="font-mono text-sm font-bold text-rose-400">
-                                    ₹{remainingBalance.toLocaleString("en-IN")}
+                                    {maskINR(remainingBalance)}
                                   </span>
                                 ) : (
                                   <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-bold text-emerald-400">
@@ -2098,7 +2100,7 @@ function FinanceDashboardContent() {
               <div>
                 <span className="text-[10px] text-neutral-400 uppercase block font-bold">वजन (Weight)</span>
                 <span className="text-xs font-bold text-amber-300">
-                  {viewHistoryLoan.totalPledgedGrossWeight.toFixed(3)}g
+                  {maskWeight(viewHistoryLoan.totalPledgedGrossWeight, 3, "g")}
                 </span>
               </div>
               <div>
@@ -2120,19 +2122,19 @@ function FinanceDashboardContent() {
               <div>
                 <span className="text-[10px] text-neutral-400 uppercase block font-bold">सुरुवातीची मुद्दल</span>
                 <span className="text-xs font-bold text-neutral-300">
-                  ₹{Math.round(viewHistoryLoan.originalPrincipalRupees).toLocaleString("en-IN")}
+                  {maskINR(viewHistoryLoan.originalPrincipalRupees)}
                 </span>
               </div>
               <div>
                 <span className="text-[10px] text-neutral-400 uppercase block font-bold">चालू मुद्दल बाकी</span>
                 <span className="text-xs font-bold text-amber-300">
-                  ₹{Math.round(viewHistoryLoan.currentOutstandingPrincipalRupees ?? viewHistoryLoan.originalPrincipalRupees).toLocaleString("en-IN")}
+                  {maskINR(viewHistoryLoan.currentOutstandingPrincipalRupees ?? viewHistoryLoan.originalPrincipalRupees)}
                 </span>
               </div>
               <div>
                 <span className="text-[10px] text-neutral-400 uppercase block font-bold">चालू व्याज बाकी</span>
                 <span className="text-xs font-bold text-rose-400">
-                  ₹{Math.round(viewHistoryLoan.accruedInterestRupees || 0).toLocaleString("en-IN")}
+                  {maskINR(viewHistoryLoan.accruedInterestRupees || 0)}
                 </span>
               </div>
             </div>
@@ -2165,15 +2167,15 @@ function FinanceDashboardContent() {
                           </span>
                         </div>
                         <div className="text-[10px] text-neutral-400 mt-0.5">
-                          व्याज: ₹{p.interestAppliedRupees || 0} • मुद्दल: ₹{p.principalAppliedRupees || 0} • पद्धत: {p.paymentMethod || "Cash"}
+                          व्याज: {maskINR(p.interestAppliedRupees || 0)} • मुद्दल: {maskINR(p.principalAppliedRupees || 0)} • पद्धत: {p.paymentMethod || "Cash"}
                         </div>
                       </div>
                       <div className="text-right">
                         <span className="font-bold text-sm text-emerald-300 block">
-                          ₹{Number(p.totalAmountRupees || 0).toLocaleString("en-IN")}
+                          {maskINR(p.totalAmountRupees || 0)}
                         </span>
                         <span className="text-[9px] text-neutral-500 block">
-                          उरलेली मुद्दल: ₹{p.newOutstandingPrincipalRupees ?? "-"}
+                          उरलेली मुद्दल: {p.newOutstandingPrincipalRupees !== undefined ? maskINR(p.newOutstandingPrincipalRupees) : "-"}
                         </span>
                       </div>
                     </div>
@@ -2275,7 +2277,7 @@ function FinanceDashboardContent() {
                       <tr key={i} className="border-t">
                         <td className="p-1.5 font-semibold">{item.description}</td>
                         <td className="p-1.5 uppercase">{item.metalType} {item.purity}</td>
-                        <td className="p-1.5 text-right font-mono font-bold">{item.grossWeight.toFixed(3)}g</td>
+                        <td className="p-1.5 text-right font-mono font-bold">{maskWeight(item.grossWeight, 3, "g")}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -2286,11 +2288,11 @@ function FinanceDashboardContent() {
               <div className="flex justify-between items-center bg-neutral-900 text-white p-3 rounded-xl font-bold">
                 <div>
                   <span className="text-[10px] uppercase font-bold block text-neutral-400">मुद्दल रक्कम (Principal)</span>
-                  <span className="font-mono text-base">₹{Math.round(printLoan.originalPrincipalRupees).toLocaleString("en-IN")}</span>
+                  <span className="font-mono text-base">{maskINR(printLoan.originalPrincipalRupees)}</span>
                 </div>
                 <div className="text-right">
                   <span className="text-[10px] uppercase font-bold block text-neutral-400">सध्या बाकी (Total Due)</span>
-                  <span className="font-mono text-base text-amber-300">₹{Math.round(printLoan.totalDueRupees || printLoan.originalPrincipalRupees).toLocaleString("en-IN")}</span>
+                  <span className="font-mono text-base text-amber-300">{maskINR(printLoan.totalDueRupees || printLoan.originalPrincipalRupees)}</span>
                 </div>
               </div>
 

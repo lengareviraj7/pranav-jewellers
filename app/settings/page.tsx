@@ -13,10 +13,14 @@ import {
   Clock,
   Sparkles,
   FileSpreadsheet,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import { TiltCard, AnimatedNumber } from "@/components/Motion";
+import { usePrivacy } from "@/components/PrivacyContext";
 
 export default function SettingsPage() {
+  const { hideNumbers, toggleHideNumbers, isUpdating: isPrivacyUpdating } = usePrivacy();
   const [loading, setLoading] = useState(true);
   const [savingRates, setSavingRates] = useState(false);
   const [savingShop, setSavingShop] = useState(false);
@@ -164,6 +168,56 @@ export default function SettingsPage() {
           <span>{successMsg}</span>
         </div>
       )}
+
+      {/* Privacy / Hide Numbers Mode Card */}
+      <div className={`rounded-2xl border p-5 backdrop-blur-xl shadow-luxury transition-all ${
+        hideNumbers
+          ? "border-rose-500/50 bg-rose-950/25"
+          : "border-luxury-gold/30 bg-luxury-graphite/85"
+      }`}>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5">
+            <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border ${
+              hideNumbers
+                ? "bg-rose-500/20 border-rose-500/40 text-rose-400"
+                : "bg-luxury-gold/15 border-luxury-gold/30 text-luxury-gold"
+            }`}>
+              {hideNumbers ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="font-serif text-base font-bold text-white">
+                  Hide Numbers Mode (Privacy Mask)
+                </h3>
+                <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                  hideNumbers
+                    ? "bg-rose-500/25 border border-rose-500/50 text-rose-300"
+                    : "bg-emerald-500/20 border border-emerald-500/40 text-emerald-300"
+                }`}>
+                  {hideNumbers ? "ACTIVE • MASKED" : "OFF • NORMAL"}
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-luxury-muted">
+                Masks all rupee amounts, weights, rates, and Excel exports with <span className="font-mono font-bold text-white">****</span> across all pages &amp; devices while keeping all your database records completely intact.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => toggleHideNumbers()}
+            disabled={isPrivacyUpdating}
+            className={`shrink-0 flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-xs font-bold shadow-lg transition-all active:scale-95 disabled:opacity-60 ${
+              hideNumbers
+                ? "bg-emerald-600 hover:bg-emerald-500 text-white"
+                : "bg-rose-600 hover:bg-rose-500 text-white"
+            }`}
+          >
+            {hideNumbers ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
+            <span>{hideNumbers ? "Show Real Numbers" : "Hide All Numbers"}</span>
+          </button>
+        </div>
+      </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* Card 1: Benchmark Daily Metal Rates */}

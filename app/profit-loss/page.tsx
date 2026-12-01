@@ -15,6 +15,7 @@ import {
   FileSpreadsheet,
 } from "lucide-react";
 import { TiltCard, AnimatedNumber, GlassCard, PulseDot } from "@/components/Motion";
+import { usePrivacy } from "@/components/PrivacyContext";
 
 interface CategoryAnalysis {
   name: string;
@@ -26,6 +27,7 @@ interface CategoryAnalysis {
 }
 
 export default function ProfitLossPage() {
+  const { maskINR, maskCount, maskPercent } = usePrivacy();
   const [data, setData] = useState<{
     metrics: {
       totalRevenueRupees: number;
@@ -147,7 +149,7 @@ export default function ProfitLossPage() {
             <AnimatedNumber value={metrics.totalRevenueRupees} prefix="₹" />
           </p>
           <span className="text-[11px] text-luxury-muted/80 mt-1 block">
-            {metrics.totalItemsSold} pieces sold
+            {maskCount(metrics.totalItemsSold)} pieces sold
           </span>
         </TiltCard>
 
@@ -317,14 +319,14 @@ export default function ProfitLossPage() {
                         {cat.metal}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-right font-medium text-white/80 font-mono tabular-nums">{cat.count} pcs</td>
+                    <td className="px-4 py-3 text-right font-medium text-white/80 font-mono tabular-nums">{maskCount(cat.count, " pcs")}</td>
                     <td className="px-4 py-3 text-right font-bold text-white font-mono tabular-nums">
-                      ₹{cat.revenueRupees.toLocaleString("en-IN")}
+                      {maskINR(cat.revenueRupees)}
                     </td>
                     <td className="px-4 py-3 text-right font-bold text-emerald-400 font-mono tabular-nums">
-                      +₹{cat.profitRupees.toLocaleString("en-IN")}
+                      +{maskINR(cat.profitRupees)}
                     </td>
-                    <td className="px-4 py-3 text-right font-semibold text-luxury-gold font-mono tabular-nums">{cat.marginPercent}%</td>
+                    <td className="px-4 py-3 text-right font-semibold text-luxury-gold font-mono tabular-nums">{maskPercent(cat.marginPercent)}</td>
                   </tr>
                 ))
               )}

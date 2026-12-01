@@ -10,6 +10,7 @@ export interface IAppSettings extends Document {
   defaultInterestMode: "yearly_compound" | "simple";
   timezone: string;
   currency: string;
+  hideNumbersMode: boolean;
   updatedAt: Date;
 }
 
@@ -24,6 +25,7 @@ const AppSettingsSchema = new Schema<IAppSettings>(
     defaultInterestMode: { type: String, enum: ["yearly_compound", "simple"], default: "yearly_compound" },
     timezone: { type: String, default: "Asia/Kolkata" },
     currency: { type: String, default: "INR" },
+    hideNumbersMode: { type: Boolean, default: false },
   },
   {
     timestamps: true,

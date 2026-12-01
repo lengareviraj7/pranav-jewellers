@@ -16,6 +16,7 @@ import {
   Filter,
 } from "lucide-react";
 import { TiltCard, AnimatedNumber } from "@/components/Motion";
+import { usePrivacy } from "@/components/PrivacyContext";
 
 interface UsedPurchase {
   id: string;
@@ -47,6 +48,7 @@ interface UsedPurchase {
 }
 
 export default function UsedMetalPage() {
+  const { maskINR, maskWeight, maskCount } = usePrivacy();
   const [activeTab, setActiveTab] = useState<"gold" | "silver">("gold");
   const [purchases, setPurchases] = useState<UsedPurchase[]>([]);
   const [loading, setLoading] = useState(true);
@@ -398,7 +400,7 @@ export default function UsedMetalPage() {
             Converted to Showroom
           </span>
           <p className="mt-2 font-serif text-2xl font-bold text-white">
-            {totalConvertedCount} / {totalCount}
+            {maskCount(totalConvertedCount)} / {maskCount(totalCount)}
           </p>
           <span className="text-[11px] text-luxury-muted/80 mt-1 block">Refined &amp; added to stock</span>
         </TiltCard>
@@ -488,19 +490,19 @@ export default function UsedMetalPage() {
                       </td>
                       <td className="px-4 py-3 font-semibold text-luxury-gold">{p.purity}</td>
                       <td className="px-4 py-3 text-right font-serif font-bold text-luxury-gold-bright">
-                        {p.netWeight.toFixed(3)}g
+                        {maskWeight(p.netWeight, 3, "g")}
                         <span className="block text-[9px] font-sans font-normal text-luxury-muted">
-                          (Gross: {p.grossWeight.toFixed(3)}g)
+                          (Gross: {maskWeight(p.grossWeight, 3, "g")})
                         </span>
                       </td>
                       <td className="px-4 py-3 text-right text-white/90 font-mono">
-                        ₹{p.ratePerGramRupees.toLocaleString("en-IN")}
+                        {maskINR(p.ratePerGramRupees)}
                       </td>
                       <td className="px-4 py-3 text-right font-bold text-white font-mono">
-                        ₹{p.finalAgreedCostRupees.toLocaleString("en-IN")}
+                        {maskINR(p.finalAgreedCostRupees)}
                       </td>
                       <td className="px-4 py-3 text-right text-white/90 font-medium font-mono">
-                        ₹{p.amountPaidRupees.toLocaleString("en-IN")}
+                        {maskINR(p.amountPaidRupees)}
                       </td>
                       <td className="px-4 py-3 text-center">
                         <span

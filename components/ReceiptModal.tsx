@@ -2,6 +2,7 @@
 
 import React from "react";
 import { X, Printer, CheckCircle } from "lucide-react";
+import { usePrivacy } from "./PrivacyContext";
 
 interface ReceiptModalProps {
   isOpen: boolean;
@@ -25,6 +26,7 @@ interface ReceiptModalProps {
 }
 
 export default function ReceiptModal({ isOpen, onClose, data }: ReceiptModalProps) {
+  const { maskINR } = usePrivacy();
   if (!isOpen || !data) return null;
 
   const handlePrint = () => {
@@ -125,31 +127,31 @@ export default function ReceiptModal({ isOpen, onClose, data }: ReceiptModalProp
               <tr>
                 <td className="px-3 py-2 text-luxury-charcoal">Previous Principal Outstanding</td>
                 <td className="px-3 py-2 text-right font-medium">
-                  ₹{data.previousOutstandingPrincipalRupees.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                  {maskINR(data.previousOutstandingPrincipalRupees, { decimals: 2 })}
                 </td>
               </tr>
               <tr>
                 <td className="px-3 py-2 text-luxury-charcoal">Interest Amount Applied</td>
                 <td className="px-3 py-2 text-right font-medium text-amber-800">
-                  ₹{data.interestAppliedRupees.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                  {maskINR(data.interestAppliedRupees, { decimals: 2 })}
                 </td>
               </tr>
               <tr>
                 <td className="px-3 py-2 text-luxury-charcoal">Principal Amount Applied</td>
                 <td className="px-3 py-2 text-right font-medium text-luxury-charcoal">
-                  ₹{data.principalAppliedRupees.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                  {maskINR(data.principalAppliedRupees, { decimals: 2 })}
                 </td>
               </tr>
               <tr className="bg-luxury-ivory/80 font-bold">
                 <td className="px-3 py-2 text-luxury-gold-dark">Total Received & Acknowledged</td>
                 <td className="px-3 py-2 text-right text-luxury-gold-dark font-serif text-sm">
-                  ₹{data.totalAmountRupees.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                  {maskINR(data.totalAmountRupees, { decimals: 2 })}
                 </td>
               </tr>
               <tr className="bg-white font-bold border-t-2 border-luxury-beige">
                 <td className="px-3 py-2 text-luxury-charcoal">Remaining Principal Balance</td>
                 <td className="px-3 py-2 text-right text-luxury-onyx">
-                  ₹{data.newOutstandingPrincipalRupees.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                  {maskINR(data.newOutstandingPrincipalRupees, { decimals: 2 })}
                 </td>
               </tr>
             </tbody>

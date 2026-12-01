@@ -10,6 +10,7 @@ import FinanceLoan from "@/models/FinanceLoan";
 import FinancePayment from "@/models/FinancePayment";
 import StocktakeSession from "@/models/StocktakeSession";
 import StocktakeLine from "@/models/StocktakeLine";
+import AppSettings from "@/models/AppSettings";
 import { calculateMortgageInterest, getTodayIST } from "@/lib/mortgage-engine";
 import * as XLSX from "xlsx";
 
@@ -350,6 +351,28 @@ export async function GET(req: NextRequest, { params }: { params: { type: string
       });
     } else {
       return NextResponse.json({ success: false, error: "Invalid export type" }, { status: 400 });
+    }
+
+    // Mask numeric/amount/weight columns if Privacy Hide Numbers Mode is active
+    const appSettings = await AppSettings.findOne().lean();
+    if (appSettings?.hideNumbersMode && rows.length > 0) {
+      rows = rows.map((row) => {
+        const masked: Record<string, any> = {};
+        for (const [key, val] of Object.entries(row)) {
+          if (
+            typeof val === "number" ||
+            key.includes("%") ||
+            key.includes("(INR)") ||
+            key.includes("(g)") ||
+            key.includes("(pcs)")
+          ) {
+            masked[key] = "****";
+          } else {
+            masked[key] = val;
+          }
+        }
+        return masked;
+      });
     }
 
     // Build Excel Workbook using SheetJS

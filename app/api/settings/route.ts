@@ -112,6 +112,40 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, message: "Shop settings updated", settings: updated });
     }
 
+    if (action === "toggle_privacy_mode" || action === "set_privacy_mode") {
+      const current = await AppSettings.findOne().lean();
+      const nextHide =
+        typeof body.hideNumbersMode === "boolean"
+          ? body.hideNumbersMode
+          : !(current?.hideNumbersMode ?? false);
+
+      const updated = await AppSettings.findOneAndUpdate(
+        {},
+        {
+          $set: {
+            hideNumbersMode: nextHide,
+            updatedAt: new Date(),
+          },
+        },
+        { upsert: true, new: true }
+      );
+
+      await AuditLog.create({
+        action: nextHide ? "PRIVACY_MODE_ENABLED" : "PRIVACY_MODE_DISABLED",
+        module: "settings",
+        description: `${nextHide ? "Enabled" : "Disabled"} Hide Numbers (Privacy) mode by ${sessionUser.name}`,
+        performedBy: sessionUser.userId,
+        performedByName: sessionUser.name,
+        timestamp: new Date(),
+      });
+
+      return NextResponse.json({
+        success: true,
+        hideNumbersMode: updated.hideNumbersMode,
+        settings: updated,
+      });
+    }
+
     return NextResponse.json({ success: false, error: "Invalid action" }, { status: 400 });
   } catch (error: any) {
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });

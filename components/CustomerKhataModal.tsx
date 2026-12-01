@@ -18,6 +18,7 @@ import {
   Sparkles,
   AlertCircle,
 } from "lucide-react";
+import { usePrivacy } from "./PrivacyContext";
 
 export interface KhataCustomer {
   name: string;
@@ -53,6 +54,7 @@ export default function CustomerKhataModal({
   onClose,
   onDataChanged,
 }: CustomerKhataModalProps) {
+  const { maskINR } = usePrivacy();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -391,15 +393,15 @@ export default function CustomerKhataModal({
                 balanceDue > 0 ? "text-rose-400" : "text-emerald-400"
               }`}
             >
-              {balanceDue > 0 ? `₹${balanceDue.toLocaleString("en-IN")} Due` : "₹0 (Cleared ✅)"}
+              {balanceDue > 0 ? `${maskINR(balanceDue)} Due` : `${maskINR(0)} (Cleared ✅)`}
             </span>
           </div>
           <div className="text-right text-[11px] text-neutral-400">
             <span>Total Given: </span>
-            <span className="font-mono text-rose-300 font-bold">₹{totalGave.toLocaleString("en-IN")}</span>
+            <span className="font-mono text-rose-300 font-bold">{maskINR(totalGave)}</span>
             <span className="mx-1.5">•</span>
             <span>Total Got: </span>
-            <span className="font-mono text-emerald-300 font-bold">₹{totalGot.toLocaleString("en-IN")}</span>
+            <span className="font-mono text-emerald-300 font-bold">{maskINR(totalGot)}</span>
           </div>
         </div>
 
@@ -452,7 +454,7 @@ export default function CustomerKhataModal({
                       {entry.description}
                     </p>
                     <p className="text-[10px] font-mono font-medium text-neutral-500 mt-0.5">
-                      Bal. ₹{entry.runningBalanceRupees.toLocaleString("en-IN")}
+                      Bal. {maskINR(entry.runningBalanceRupees)}
                     </p>
                   </div>
 
@@ -460,7 +462,7 @@ export default function CustomerKhataModal({
                   <div className="col-span-3 text-right">
                     {entry.type === "gave" ? (
                       <span className="font-mono text-sm sm:text-base font-bold text-rose-400">
-                        ₹{entry.amountRupees.toLocaleString("en-IN")}
+                        {maskINR(entry.amountRupees)}
                       </span>
                     ) : (
                       <span className="text-neutral-700 font-mono text-xs">—</span>
@@ -471,7 +473,7 @@ export default function CustomerKhataModal({
                   <div className="col-span-4 text-right">
                     {entry.type === "got" ? (
                       <span className="font-mono text-sm sm:text-base font-bold text-emerald-400">
-                        ₹{entry.amountRupees.toLocaleString("en-IN")}
+                        {maskINR(entry.amountRupees)}
                       </span>
                     ) : (
                       <span className="text-neutral-700 font-mono text-xs">—</span>
@@ -848,7 +850,7 @@ export default function CustomerKhataModal({
               <div className="text-right">
                 <p className="text-neutral-500 text-[11px]">Pending Balance Due</p>
                 <p className="font-mono text-lg font-bold text-rose-600">
-                  ₹{balanceDue.toLocaleString("en-IN")}
+                  {maskINR(balanceDue)}
                 </p>
               </div>
             </div>
@@ -877,13 +879,13 @@ export default function CustomerKhataModal({
                       </td>
                       <td className="p-2 truncate max-w-[140px]">{e.description}</td>
                       <td className="p-2 text-right font-mono font-bold text-rose-600">
-                        {e.type === "gave" ? `₹${e.amountRupees.toLocaleString("en-IN")}` : "—"}
+                        {e.type === "gave" ? maskINR(e.amountRupees) : "—"}
                       </td>
                       <td className="p-2 text-right font-mono font-bold text-emerald-600">
-                        {e.type === "got" ? `₹${e.amountRupees.toLocaleString("en-IN")}` : "—"}
+                        {e.type === "got" ? maskINR(e.amountRupees) : "—"}
                       </td>
                       <td className="p-2 text-right font-mono font-bold text-neutral-900">
-                        ₹{e.runningBalanceRupees.toLocaleString("en-IN")}
+                        {maskINR(e.runningBalanceRupees)}
                       </td>
                     </tr>
                   ))}
@@ -894,12 +896,12 @@ export default function CustomerKhataModal({
             {/* Footer Summary */}
             <div className="flex justify-between items-center pt-3 border-t mt-3 text-xs font-bold text-neutral-800">
               <div>
-                <span>Total Given: ₹{totalGave.toLocaleString("en-IN")}</span>
+                <span>Total Given: {maskINR(totalGave)}</span>
                 <span className="mx-2">•</span>
-                <span>Total Received: ₹{totalGot.toLocaleString("en-IN")}</span>
+                <span>Total Received: {maskINR(totalGot)}</span>
               </div>
               <div className="font-mono text-sm text-rose-600">
-                Net Due: ₹{balanceDue.toLocaleString("en-IN")}
+                Net Due: {maskINR(balanceDue)}
               </div>
             </div>
           </div>

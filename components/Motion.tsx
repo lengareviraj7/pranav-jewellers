@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useRef, useState, useEffect } from "react";
+import { usePrivacy } from "./PrivacyContext";
 
 /**
  * TiltCard: Hardware-accelerated 3D mouse tracking perspective tilt with specular glare.
@@ -115,6 +116,7 @@ export function AnimatedNumber({
   suffix = "",
   className = "",
 }: AnimatedNumberProps) {
+  const { hideNumbers } = usePrivacy();
   const [displayValue, setDisplayValue] = useState(value);
   const startRef = useRef(value);
 
@@ -144,6 +146,14 @@ export function AnimatedNumber({
     const animId = window.requestAnimationFrame(step);
     return () => window.cancelAnimationFrame(animId);
   }, [value, duration, decimals]);
+
+  if (hideNumbers) {
+    return (
+      <span className={`font-mono tabular-nums tracking-wider ${className}`}>
+        {prefix}****{suffix}
+      </span>
+    );
+  }
 
   const formatted = formatter
     ? formatter(displayValue)
