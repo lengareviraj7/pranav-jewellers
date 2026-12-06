@@ -147,6 +147,34 @@ export default function UdhariPage() {
     customerName: string;
   } | null>(null);
 
+  // Add Udhari Modal (Direct Udhari entry with all details)
+  const isAddUdhariSubmittingRef = useRef(false);
+  const [isAddUdhariOpen, setIsAddUdhariOpen] = useState(false);
+  const [udhariCustName, setUdhariCustName] = useState("");
+  const [udhariCustPhone, setUdhariCustPhone] = useState("");
+  const [udhariCustAddress, setUdhariCustAddress] = useState("Visapur");
+  const [udhariDesc, setUdhariDesc] = useState("");
+  const [udhariMetal, setUdhariMetal] = useState<"gold" | "silver">("gold");
+  const [udhariPurity, setUdhariPurity] = useState("22K");
+  const [udhariQty, setUdhariQty] = useState("1");
+  const [udhariNetWeight, setUdhariNetWeight] = useState("");
+  const [udhariTotalAmount, setUdhariTotalAmount] = useState("");
+  const [udhariPaidNow, setUdhariPaidNow] = useState("");
+  const [udhariPaidMode, setUdhariPaidMode] = useState<"cash" | "online">("cash");
+  const [udhariProfit, setUdhariProfit] = useState("");
+  const [udhariDate, setUdhariDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const [udhariDueDate, setUdhariDueDate] = useState("");
+  const [udhariNotes, setUdhariNotes] = useState("");
+  const [submittingAddUdhari, setSubmittingAddUdhari] = useState(false);
+  const [udhariExistingSummary, setUdhariExistingSummary] = useState<{
+    advanceBalanceRupees: number;
+    outstandingUdhariRupees: number;
+  } | null>(null);
+  const [addUdhariSuccessData, setAddUdhariSuccessData] = useState<{
+    whatsappUrl?: string;
+    message: string;
+  } | null>(null);
+
   const fetchUdhari = useCallback(async () => {
     try {
       setLoading(true);
@@ -216,6 +244,125 @@ export default function UdhariPage() {
       cancelled = true;
     };
   }, [advCustPhone, isAdvanceOpen]);
+
+  // Lookup existing customer's balances inside Add Udhari Modal
+  useEffect(() => {
+    const cleanDigits = udhariCustPhone.replace(/\D/g, "");
+    if (!isAddUdhariOpen || cleanDigits.length < 10) {
+      setUdhariExistingSummary(null);
+      return;
+    }
+    let cancelled = false;
+    fetch(`/api/sales/customers?phone=${encodeURIComponent(cleanDigits)}`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (!cancelled && d.success && d.customer) {
+          setUdhariExistingSummary({
+            advanceBalanceRupees: (d.customer.advanceBalancePaise || 0) / 100,
+            outstandingUdhariRupees: (d.customer.outstandingUdhariPaise || 0) / 100,
+          });
+        } else if (!cancelled) {
+          setUdhariExistingSummary(null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setUdhariExistingSummary(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [udhariCustPhone, isAddUdhariOpen]);
+
+  const openAddUdhariModal = () => {
+    setUdhariCustName("");
+    setUdhariCustPhone("");
+    setUdhariCustAddress("Visapur");
+    setUdhariDesc("");
+    setUdhariMetal("gold");
+    setUdhariPurity("22K");
+    setUdhariQty("1");
+    setUdhariNetWeight("");
+    setUdhariTotalAmount("");
+    setUdhariPaidNow("");
+    setUdhariPaidMode("cash");
+    setUdhariProfit("");
+    setUdhariDate(new Date().toISOString().split("T")[0]);
+    setUdhariDueDate("");
+    setUdhariNotes("");
+    setAddUdhariSuccessData(null);
+    setIsAddUdhariOpen(true);
+  };
+
+  const handleAddUdhariSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isAddUdhariSubmittingRef.current || submittingAddUdhari) return;
+
+    const totalAmt = parseFloat(udhariTotalAmount);
+    const paidAmt = parseFloat(udhariPaidNow) || 0;
+
+    if (!udhariCustName.trim() || !udhariCustPhone.trim()) {
+      setError("Customer Name and Mobile Number are required.");
+      return;
+    }
+    if (isNaN(totalAmt) || totalAmt <= 0) {
+      setError("Please enter a valid Total Udhari amount greater than ₹0.");
+      return;
+    }
+    if (paidAmt > totalAmt) {
+      setError("Paid Now amount cannot exceed the Total Udhari amount.");
+      return;
+    }
+
+    try {
+      isAddUdhariSubmittingRef.current = true;
+      setSubmittingAddUdhari(true);
+      setError(null);
+
+      const res = await fetch("/api/udhari/entry", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "give",
+          customerName: udhariCustName.trim(),
+          customerPhone: udhariCustPhone.trim(),
+          customerAddress: udhariCustAddress.trim() || "Visapur",
+          description: udhariDesc.trim() || "Udhari Credit (आम्ही दिले)",
+          metalType: udhariMetal,
+          purity: udhariPurity.trim() || (udhariMetal === "silver" ? "999" : "22K"),
+          quantitySold: parseInt(udhariQty, 10) || 1,
+          netWeightSold: parseFloat(udhariNetWeight) || 0,
+          grossWeightSold: parseFloat(udhariNetWeight) || 0,
+          amountRupees: totalAmt,
+          paidAmountRupees: paidAmt,
+          paymentMode: udhariPaidMode,
+          profitRupees: parseFloat(udhariProfit) || 0,
+          date: udhariDate ? new Date(udhariDate).toISOString() : undefined,
+          dueDate: udhariDueDate || undefined,
+          notes: udhariNotes.trim() || undefined,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to add Udhari entry");
+      }
+
+      setSuccessMsg(data.message);
+      setTimeout(() => setSuccessMsg(null), 4000);
+      setAddUdhariSuccessData({
+        whatsappUrl: data.whatsappUrl,
+        message: data.message,
+      });
+
+      await fetchUdhari();
+      window.dispatchEvent(new Event("sj-refresh-data"));
+    } catch (err: any) {
+      setError(err.message || "Failed to add Udhari entry");
+    } finally {
+      isAddUdhariSubmittingRef.current = false;
+      setSubmittingAddUdhari(false);
+    }
+  };
 
   const openAdvanceModal = (
     prefill?: { name: string; phone: string; address?: string },
@@ -409,6 +556,16 @@ export default function UdhariPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {/* Add Direct Udhari Entry */}
+          <button
+            type="button"
+            onClick={openAddUdhariModal}
+            className="btn-3d flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-rose-600 via-rose-500 to-amber-500 px-3.5 py-2 text-xs font-bold text-white shadow-lg shadow-rose-950/40 hover:brightness-110 active:scale-95 transition"
+          >
+            <Plus className="h-4 w-4 text-white" />
+            <span>+ Add Udhari</span>
+          </button>
+
           {/* Record Customer Advance Payment */}
           <button
             type="button"
@@ -1560,6 +1717,324 @@ export default function UdhariPage() {
                     ) : (
                       <span>Record Recovery</span>
                     )}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================
+          MODAL 4: ADD UDHARI ENTRY (FULL DETAILS)
+          ======================================================== */}
+      {isAddUdhariOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-md overflow-y-auto modal-backdrop">
+          <div className="relative w-full max-w-xl rounded-2xl border border-rose-500/40 bg-luxury-graphite text-white shadow-2xl p-4 sm:p-6 my-2 sm:my-8 max-h-[92dvh] overflow-y-auto modal-content space-y-4">
+            <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
+              <div>
+                <h3 className="font-serif text-lg font-bold text-white flex items-center gap-2">
+                  <BookOpen className="h-5 w-5 text-rose-400" />
+                  <span>Add Udhari Entry (नवीन उधारी नोंद)</span>
+                </h3>
+                <p className="text-[11px] text-luxury-muted mt-0.5">
+                  Add customer credit, item details, weights, down payment &amp; promised due date
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsAddUdhariOpen(false)}
+                className="rounded-lg p-1.5 text-luxury-muted hover:bg-white/10 hover:text-white transition"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {addUdhariSuccessData ? (
+              <div className="py-5 text-center space-y-4">
+                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-400">
+                  <CheckCircle2 className="h-6 w-6" />
+                </div>
+                <div>
+                  <h4 className="font-serif text-base font-bold text-white">Udhari Added! ✅</h4>
+                  <p className="text-xs text-luxury-muted mt-1">{addUdhariSuccessData.message}</p>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
+                  {addUdhariSuccessData.whatsappUrl && (
+                    <a
+                      href={addUdhariSuccessData.whatsappUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex-1 flex items-center justify-center gap-2 rounded-xl bg-[#25D366] py-2.5 text-xs font-bold text-white hover:brightness-105 transition"
+                    >
+                      <MessageCircle className="h-4 w-4" />
+                      <span>Send WhatsApp Udhari Notice</span>
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsAddUdhariOpen(false);
+                      setAddUdhariSuccessData(null);
+                    }}
+                    className="flex-1 rounded-xl border border-white/20 bg-white/5 py-2.5 text-xs font-semibold text-white hover:bg-white/10 transition"
+                  >
+                    Done
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={handleAddUdhariSubmit} className="space-y-4">
+                {/* Customer Autocomplete */}
+                <CustomerAutocomplete
+                  customerName={udhariCustName}
+                  customerPhone={udhariCustPhone}
+                  customerAddress={udhariCustAddress}
+                  onNameChange={setUdhariCustName}
+                  onPhoneChange={setUdhariCustPhone}
+                  onAddressChange={setUdhariCustAddress}
+                  defaultAddress="Visapur"
+                />
+
+                {/* Existing Customer Balance Snapshot */}
+                {udhariExistingSummary && (
+                  <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-white/10 bg-black/40 p-3 text-xs">
+                    <div>
+                      <span className="text-[10px] uppercase text-rose-300 font-bold block">
+                        Existing Pending Udhari
+                      </span>
+                      <span className="font-mono font-bold text-sm text-rose-400">
+                        {maskINR(udhariExistingSummary.outstandingUdhariRupees)}
+                      </span>
+                    </div>
+                    <div className="text-right">
+                      <span className="text-[10px] uppercase text-purple-300 font-bold block">
+                        Stored Advance Credit
+                      </span>
+                      <span className="font-mono font-bold text-sm text-purple-300">
+                        {maskINR(udhariExistingSummary.advanceBalanceRupees)}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Item / Description */}
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-luxury-gold-champagne mb-1">
+                    Item / Credit Description *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={udhariDesc}
+                    onChange={(e) => setUdhariDesc(e.target.value)}
+                    placeholder="e.g. 22K Gold Ring, Silver Payal, or Old Khata Balance"
+                    className="w-full rounded-xl border border-white/10 bg-black/60 px-3.5 py-2 text-xs text-white placeholder:text-neutral-500 focus:border-luxury-gold focus:outline-none"
+                  />
+                </div>
+
+                {/* Metal, Purity, Qty, Weight */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-luxury-muted mb-1">Metal</label>
+                    <select
+                      value={udhariMetal}
+                      onChange={(e) => {
+                        const m = e.target.value === "silver" ? "silver" : "gold";
+                        setUdhariMetal(m);
+                        setUdhariPurity(m === "silver" ? "999" : "22K");
+                      }}
+                      className="w-full rounded-xl border border-white/10 bg-black/60 px-2.5 py-2 text-xs text-white focus:border-luxury-gold focus:outline-none"
+                    >
+                      <option value="gold">🪙 Gold</option>
+                      <option value="silver">🥈 Silver</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-luxury-muted mb-1">Purity</label>
+                    <input
+                      type="text"
+                      value={udhariPurity}
+                      onChange={(e) => setUdhariPurity(e.target.value)}
+                      placeholder="22K / 999"
+                      className="w-full rounded-xl border border-white/10 bg-black/60 px-2.5 py-2 text-xs text-white focus:border-luxury-gold focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-luxury-muted mb-1">Qty (pcs)</label>
+                    <input
+                      type="number"
+                      min="1"
+                      value={udhariQty}
+                      onChange={(e) => setUdhariQty(e.target.value)}
+                      className="w-full rounded-xl border border-white/10 bg-black/60 px-2.5 py-2 text-xs font-mono text-white focus:border-luxury-gold focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-luxury-muted mb-1">Weight (g)</label>
+                    <input
+                      type="number"
+                      step="0.001"
+                      min="0"
+                      value={udhariNetWeight}
+                      onChange={(e) => setUdhariNetWeight(e.target.value)}
+                      placeholder="0.000"
+                      className="w-full rounded-xl border border-white/10 bg-black/60 px-2.5 py-2 text-xs font-mono text-white focus:border-luxury-gold focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Amounts: Total, Paid Now, Profit */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase text-rose-300 mb-1">
+                      Total Amount (₹) *
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      min="1"
+                      required
+                      value={udhariTotalAmount}
+                      onChange={(e) => setUdhariTotalAmount(e.target.value)}
+                      placeholder="e.g. 15000"
+                      className="w-full rounded-xl border border-rose-500/40 bg-black/60 px-3 py-2 text-sm font-mono font-bold text-white focus:border-rose-400 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase text-emerald-300 mb-1">
+                      Paid Now (₹)
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      value={udhariPaidNow}
+                      onChange={(e) => setUdhariPaidNow(e.target.value)}
+                      placeholder="0"
+                      className="w-full rounded-xl border border-white/10 bg-black/60 px-3 py-2 text-sm font-mono font-bold text-white focus:border-emerald-400 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase text-luxury-muted mb-1">
+                      Profit / Margin (₹)
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      value={udhariProfit}
+                      onChange={(e) => setUdhariProfit(e.target.value)}
+                      placeholder="0 (Optional)"
+                      className="w-full rounded-xl border border-white/10 bg-black/60 px-3 py-2 text-sm font-mono text-white focus:border-luxury-gold focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Payment Mode if Paid Now > 0 */}
+                {(parseFloat(udhariPaidNow) || 0) > 0 && (
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase text-luxury-muted mb-1.5">
+                      Down Payment Mode
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setUdhariPaidMode("cash")}
+                        className={`rounded-xl py-2 text-xs font-bold border transition ${
+                          udhariPaidMode === "cash"
+                            ? "bg-emerald-500/20 border-emerald-500 text-emerald-300"
+                            : "bg-black/40 border-white/10 text-luxury-muted hover:text-white"
+                        }`}
+                      >
+                        💵 Cash (Rojmel)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setUdhariPaidMode("online")}
+                        className={`rounded-xl py-2 text-xs font-bold border transition ${
+                          udhariPaidMode === "online"
+                            ? "bg-sky-500/20 border-sky-500 text-sky-300"
+                            : "bg-black/40 border-white/10 text-luxury-muted hover:text-white"
+                        }`}
+                      >
+                        📲 Online / UPI
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Live Pending Udhari Preview */}
+                {(parseFloat(udhariTotalAmount) || 0) > 0 && (
+                  <div className="flex items-center justify-between rounded-xl border border-rose-500/30 bg-rose-950/25 px-3.5 py-2.5 text-xs">
+                    <span className="font-bold text-rose-200 uppercase text-[11px]">
+                      Remaining Udhari Due:
+                    </span>
+                    <span className="font-mono text-base font-bold text-rose-300">
+                      {maskINR(Math.max(0, (parseFloat(udhariTotalAmount) || 0) - (parseFloat(udhariPaidNow) || 0)))}
+                    </span>
+                  </div>
+                )}
+
+                {/* Dates */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase text-luxury-muted mb-1">
+                      Entry Date
+                    </label>
+                    <input
+                      type="date"
+                      value={udhariDate}
+                      onChange={(e) => setUdhariDate(e.target.value)}
+                      className="w-full rounded-xl border border-white/10 bg-black/60 px-3 py-2 text-xs text-white focus:border-luxury-gold focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase text-amber-300 mb-1">
+                      Promised Due Date (For Reminders)
+                    </label>
+                    <input
+                      type="date"
+                      value={udhariDueDate}
+                      onChange={(e) => setUdhariDueDate(e.target.value)}
+                      className="w-full rounded-xl border border-amber-500/30 bg-black/60 px-3 py-2 text-xs text-white focus:border-amber-400 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Notes */}
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-luxury-muted mb-1">
+                    Notes / Remarks (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={udhariNotes}
+                    onChange={(e) => setUdhariNotes(e.target.value)}
+                    placeholder="e.g. Old register balance carried forward"
+                    className="w-full rounded-xl border border-white/10 bg-black/60 px-3.5 py-2 text-xs text-white placeholder:text-neutral-500 focus:border-luxury-gold focus:outline-none"
+                  />
+                </div>
+
+                {/* Footer */}
+                <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-white/[0.08]">
+                  <button
+                    type="button"
+                    onClick={() => setIsAddUdhariOpen(false)}
+                    className="rounded-xl border border-white/15 px-4 py-2 text-xs font-semibold text-white/80 hover:bg-white/10 transition"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submittingAddUdhari}
+                    className="btn-3d rounded-xl bg-gradient-to-r from-rose-600 via-rose-500 to-amber-500 px-5 py-2 text-xs font-bold text-white shadow-lg hover:brightness-110 transition disabled:opacity-50"
+                  >
+                    {submittingAddUdhari ? "Saving..." : "Save Udhari Entry"}
                   </button>
                 </div>
               </form>
