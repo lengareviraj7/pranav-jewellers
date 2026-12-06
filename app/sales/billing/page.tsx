@@ -110,9 +110,35 @@ export default function CounterBillingPage() {
   const [customerName, setCustomerName] = useState<string>("");
   const [customerPhone, setCustomerPhone] = useState<string>("");
   const [customerAddress, setCustomerAddress] = useState<string>("");
+  const [storedCustomerAdvanceRupees, setStoredCustomerAdvanceRupees] = useState<number>(0);
   const [promisedDueDate, setPromisedDueDate] = useState<string>("");
   const [manualProfitRupees, setManualProfitRupees] = useState<string>("");
   const [notes, setNotes] = useState<string>("");
+
+  // Lookup stored advance credit whenever customer phone is entered/selected
+  useEffect(() => {
+    const cleanDigits = customerPhone.replace(/\D/g, "");
+    if (cleanDigits.length < 10) {
+      setStoredCustomerAdvanceRupees(0);
+      return;
+    }
+    let cancelled = false;
+    fetch(`/api/sales/customers?phone=${encodeURIComponent(cleanDigits)}`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (!cancelled && d.success && d.customer) {
+          setStoredCustomerAdvanceRupees((d.customer.advanceBalancePaise || 0) / 100);
+        } else if (!cancelled) {
+          setStoredCustomerAdvanceRupees(0);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setStoredCustomerAdvanceRupees(0);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [customerPhone]);
 
   // Submission / Success State
   const [submitting, setSubmitting] = useState<boolean>(false);
@@ -906,9 +932,25 @@ export default function CounterBillingPage() {
           </div>
 
           <div>
-            <label className="block text-[11px] font-bold text-amber-400 uppercase mb-1">
-              Advance Paid (₹) (Deposit)
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-[11px] font-bold text-amber-400 uppercase">
+                Advance Paid (₹) (Deposit)
+              </label>
+              {storedCustomerAdvanceRupees > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setAdvanceAmountRupees(
+                      Math.min(storedCustomerAdvanceRupees, netAmountPayableRupees || storedCustomerAdvanceRupees)
+                    )
+                  }
+                  className="rounded-md bg-purple-500/25 border border-purple-400/50 px-1.5 py-0.5 text-[10px] font-bold text-purple-200 hover:bg-purple-500 hover:text-white transition"
+                  title="Apply customer's stored Advance credit from Udhari"
+                >
+                  💎 Use ₹{storedCustomerAdvanceRupees.toLocaleString("en-IN")}
+                </button>
+              )}
+            </div>
             <input
               type="number"
               min="0"

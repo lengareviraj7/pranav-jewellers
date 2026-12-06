@@ -6,6 +6,7 @@ import Customer from "@/models/Customer";
 import CashTransaction from "@/models/CashTransaction";
 import FinanceLoan from "@/models/FinanceLoan";
 import FinancePayment from "@/models/FinancePayment";
+import AuditLog from "@/models/AuditLog";
 import { calculateMortgageInterest } from "@/lib/mortgage-engine";
 
 export const dynamic = "force-dynamic";
@@ -247,6 +248,34 @@ export async function GET(req: NextRequest) {
         if (!primaryCust.name || primaryCust.name === "Customer") primaryCust.name = firstCust.fullName;
         if (!primaryCust.phone) primaryCust.phone = firstCust.mobileNumber;
         if (firstCust.address) primaryCust.address = firstCust.address;
+
+        // Also include standalone Advance Deposits / Refunds logged for this customer
+        const last10 = cleanPhoneDigits.slice(-10);
+        const advLogs = await AuditLog.find({
+          action: { $in: ["CUSTOMER_ADVANCE_DEPOSIT", "CUSTOMER_ADVANCE_REFUND"] },
+          ...(last10
+            ? { "details.last10": last10 }
+            : { "details.customerId": firstCust.customerId }),
+        }).lean();
+
+        for (const log of advLogs) {
+          const det: any = log.details || {};
+          const amt = det.addedToAdvancePaise ?? det.amountPaise ?? 0;
+          if (amt <= 0) continue;
+          rawEvents.push({
+            id: `adv_${log._id.toString()}`,
+            type: log.action === "CUSTOMER_ADVANCE_REFUND" ? "gave" : "got",
+            amountPaise: amt,
+            date: new Date(det.date || log.timestamp),
+            description:
+              log.action === "CUSTOMER_ADVANCE_REFUND"
+                ? `Advance Refunded (${det.notes || "Refund"})`
+                : `Advance Deposit (${det.notes || "अॅडव्हान्स जमा"})`,
+            saleNumber: "ADVANCE",
+            saleId: log._id.toString(),
+            paymentMode: det.paymentMode || "cash",
+          });
+        }
 
         const custIds = matchingCustomers.map((c: any) => c._id);
         const loans = await FinanceLoan.find({ customerId: { $in: custIds } }).lean();
@@ -607,7 +636,7 @@ export async function POST(req: NextRequest) {
           customerDoc.advanceBalancePaise = (customerDoc.advanceBalancePaise || 0) + excessPaise;
           await customerDoc.save();
         }
-
+      } else {
         // No open sale or finance loan with balance due: record as advance deposit on customer
         if (customerDoc) {
           customerDoc.advanceBalancePaise = (customerDoc.advanceBalancePaise || 0) + amountPaise;

@@ -22,10 +22,15 @@ import {
   Download,
   History,
   ShoppingBag,
+  Plus,
+  Wallet,
+  Undo2,
+  Gem,
 } from "lucide-react";
 import { TiltCard, AnimatedNumber } from "@/components/Motion";
 import { usePrivacy } from "@/components/PrivacyContext";
 import CustomerKhataModal, { KhataCustomer } from "@/components/CustomerKhataModal";
+import CustomerAutocomplete from "@/components/CustomerAutocomplete";
 
 interface SaleRecord {
   _id: string;
@@ -66,9 +71,23 @@ interface SaleRecord {
   }>;
 }
 
+interface AdvanceCustomerRecord {
+  _id: string;
+  customerId: string;
+  fullName: string;
+  mobileNumber: string;
+  address?: string;
+  advanceBalanceRupees: number;
+  outstandingUdhariRupees: number;
+  updatedAt?: string;
+}
+
 export default function UdhariPage() {
-  const { maskINR } = usePrivacy();
+  const { maskINR, maskCount } = usePrivacy();
   const [sales, setSales] = useState<SaleRecord[]>([]);
+  const [advanceCustomers, setAdvanceCustomers] = useState<AdvanceCustomerRecord[]>([]);
+  const [totalAdvanceHeldRupees, setTotalAdvanceHeldRupees] = useState(0);
+  const [advanceCount, setAdvanceCount] = useState(0);
   const [metrics, setMetrics] = useState({
     totalSalesCount: 0,
     totalRevenueRupees: 0,
@@ -83,7 +102,7 @@ export default function UdhariPage() {
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   // Filters - default to pending udhari
-  const [tab, setTab] = useState<"pending_udhari" | "overdue" | "3_days" | "paid" | "all">("pending_udhari");
+  const [tab, setTab] = useState<"pending_udhari" | "overdue" | "3_days" | "advance" | "paid" | "all">("pending_udhari");
   const [searchQuery, setSearchQuery] = useState("");
   const [metalFilter, setMetalFilter] = useState<string>("all");
 
@@ -105,6 +124,29 @@ export default function UdhariPage() {
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [selectedKhataCustomer, setSelectedKhataCustomer] = useState<KhataCustomer | null>(null);
 
+  // Advance Payment Modal (Deposit / Refund)
+  const isAdvanceSubmittingRef = useRef(false);
+  const [isAdvanceOpen, setIsAdvanceOpen] = useState(false);
+  const [advanceAction, setAdvanceAction] = useState<"deposit" | "refund">("deposit");
+  const [advCustName, setAdvCustName] = useState("");
+  const [advCustPhone, setAdvCustPhone] = useState("");
+  const [advCustAddress, setAdvCustAddress] = useState("Visapur");
+  const [advAmount, setAdvAmount] = useState("");
+  const [advMode, setAdvMode] = useState<"cash" | "online">("cash");
+  const [advDate, setAdvDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const [advNotes, setAdvNotes] = useState("");
+  const [advAllocationMode, setAdvAllocationMode] = useState<"advance_only" | "clear_udhari_first">("advance_only");
+  const [submittingAdvance, setSubmittingAdvance] = useState(false);
+  const [advExistingSummary, setAdvExistingSummary] = useState<{
+    advanceBalanceRupees: number;
+    outstandingUdhariRupees: number;
+  } | null>(null);
+  const [advSuccessData, setAdvSuccessData] = useState<{
+    whatsappUrl?: string;
+    message: string;
+    customerName: string;
+  } | null>(null);
+
   const fetchUdhari = useCallback(async () => {
     try {
       setLoading(true);
@@ -124,18 +166,136 @@ export default function UdhariPage() {
         url += "&paymentStatus=paid";
       }
 
-      const res = await fetch(url);
+      const advUrl = `/api/udhari/advance${searchQuery.trim() ? `?search=${encodeURIComponent(searchQuery.trim())}` : ""}`;
+
+      const [res, advRes] = await Promise.all([fetch(url), fetch(advUrl)]);
       const data = await res.json();
+      const advData = await advRes.json();
+
       if (!res.ok || !data.success) throw new Error(data.error || "Failed to load udhari ledger");
 
       setSales(data.sales || []);
       if (data.metrics) setMetrics(data.metrics);
+
+      if (advRes.ok && advData.success) {
+        setAdvanceCustomers(advData.advances || []);
+        setTotalAdvanceHeldRupees(advData.totalAdvanceHeldRupees || 0);
+        setAdvanceCount(advData.count || 0);
+      }
     } catch (err: any) {
       setError(err.message || "Failed to load udhari ledger");
     } finally {
       setLoading(false);
     }
   }, [tab, metalFilter, searchQuery]);
+
+  // Lookup existing customer's advance & udhari when phone changes inside Advance Modal
+  useEffect(() => {
+    const cleanDigits = advCustPhone.replace(/\D/g, "");
+    if (!isAdvanceOpen || cleanDigits.length < 10) {
+      setAdvExistingSummary(null);
+      return;
+    }
+    let cancelled = false;
+    fetch(`/api/sales/customers?phone=${encodeURIComponent(cleanDigits)}`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (!cancelled && d.success && d.customer) {
+          setAdvExistingSummary({
+            advanceBalanceRupees: (d.customer.advanceBalancePaise || 0) / 100,
+            outstandingUdhariRupees: (d.customer.outstandingUdhariPaise || 0) / 100,
+          });
+        } else if (!cancelled) {
+          setAdvExistingSummary(null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setAdvExistingSummary(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [advCustPhone, isAdvanceOpen]);
+
+  const openAdvanceModal = (
+    prefill?: { name: string; phone: string; address?: string },
+    mode: "deposit" | "refund" = "deposit"
+  ) => {
+    setAdvanceAction(mode);
+    setAdvCustName(prefill?.name || "");
+    setAdvCustPhone(prefill?.phone || "");
+    setAdvCustAddress(prefill?.address || "Visapur");
+    setAdvAmount("");
+    setAdvMode("cash");
+    setAdvDate(new Date().toISOString().split("T")[0]);
+    setAdvNotes("");
+    setAdvAllocationMode("advance_only");
+    setAdvSuccessData(null);
+    setIsAdvanceOpen(true);
+  };
+
+  const handleAdvanceSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isAdvanceSubmittingRef.current || submittingAdvance) return;
+
+    const amt = parseFloat(advAmount);
+    if (!advCustName.trim() || !advCustPhone.trim()) {
+      setError("Customer Name and Mobile Number are required for Advance Payment.");
+      return;
+    }
+    if (isNaN(amt) || amt <= 0) {
+      setError("Please enter a valid Advance amount greater than ₹0.");
+      return;
+    }
+
+    try {
+      isAdvanceSubmittingRef.current = true;
+      setSubmittingAdvance(true);
+      setError(null);
+
+      const res = await fetch("/api/udhari/advance", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: advanceAction,
+          customerName: advCustName.trim(),
+          customerPhone: advCustPhone.trim(),
+          customerAddress: advCustAddress.trim() || "Visapur",
+          amountRupees: amt,
+          paymentMode: advMode,
+          date: advDate ? new Date(advDate).toISOString() : undefined,
+          notes: advNotes.trim() || undefined,
+          allocationMode: advAllocationMode,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to process advance payment");
+      }
+
+      setSuccessMsg(data.message);
+      setTimeout(() => setSuccessMsg(null), 4000);
+
+      if (advanceAction === "deposit") {
+        setAdvSuccessData({
+          whatsappUrl: data.whatsappUrl,
+          message: data.message,
+          customerName: advCustName.trim(),
+        });
+      } else {
+        setIsAdvanceOpen(false);
+      }
+
+      await fetchUdhari();
+      window.dispatchEvent(new Event("sj-refresh-data"));
+    } catch (err: any) {
+      setError(err.message || "Failed to process advance payment");
+    } finally {
+      isAdvanceSubmittingRef.current = false;
+      setSubmittingAdvance(false);
+    }
+  };
 
   useEffect(() => {
     fetchUdhari();
@@ -249,6 +409,16 @@ export default function UdhariPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {/* Record Customer Advance Payment */}
+          <button
+            type="button"
+            onClick={() => openAdvanceModal(undefined, "deposit")}
+            className="btn-3d flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-500 via-luxury-gold to-amber-400 px-3.5 py-2 text-xs font-bold text-black shadow-gold-glow hover:brightness-105 active:scale-95 transition"
+          >
+            <Plus className="h-4 w-4 text-black" />
+            <span>+ Advance Payment</span>
+          </button>
+
           {/* Quick link to Sales */}
           <Link
             href="/sales"
@@ -270,7 +440,7 @@ export default function UdhariPage() {
       </div>
 
       {/* ── Top Metric Cards ── */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
         {/* Total Outstanding Udhari */}
         <TiltCard>
           <div className="stat-card border-l-4 border-l-rose-500">
@@ -322,6 +492,27 @@ export default function UdhariPage() {
           </div>
         </TiltCard>
 
+        {/* Customer Advance Held */}
+        <TiltCard>
+          <div
+            onClick={() => setTab("advance")}
+            className="stat-card border-l-4 border-l-purple-500 cursor-pointer hover:border-purple-400 transition-colors"
+            title="Click to view all customers with stored Advance deposits"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs uppercase tracking-wider text-purple-300/90 font-bold">
+                Customer Advances
+              </span>
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-purple-500/15 border border-purple-500/30 text-purple-400">
+                <Gem className="h-4 w-4" />
+              </div>
+            </div>
+            <p className="mt-2 font-mono text-2xl font-bold text-purple-300">
+              <AnimatedNumber value={totalAdvanceHeldRupees} prefix="₹" />
+            </p>
+          </div>
+        </TiltCard>
+
         {/* Total Recovered / Fully Paid */}
         <TiltCard>
           <div className="stat-card border-l-4 border-l-emerald-500">
@@ -348,6 +539,13 @@ export default function UdhariPage() {
         </div>
       )}
 
+      {successMsg && (
+        <div className="flex items-center gap-2 rounded-xl bg-emerald-950/50 p-3.5 text-xs text-emerald-300 border border-emerald-500/40 animate-fadeIn">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+          <span>{successMsg}</span>
+        </div>
+      )}
+
       {/* ── Filter Bar ── */}
       <div className="flex flex-col gap-3 rounded-2xl border border-white/[0.08] bg-luxury-obsidian/90 p-3.5 backdrop-blur-xl sm:flex-row sm:items-center sm:justify-between shadow-luxury">
         {/* Filter Tabs */}
@@ -356,6 +554,7 @@ export default function UdhariPage() {
             { id: "pending_udhari", label: "Pending Udhari", count: null },
             { id: "overdue", label: "🚨 Overdue", count: metrics.overdueCount },
             { id: "3_days", label: "⏰ Due in 3 Days", count: metrics.due3DaysCount },
+            { id: "advance", label: "💎 Advance Deposits", count: advanceCount },
             { id: "paid", label: "✅ Cleared Khata", count: null },
             { id: "all", label: "All Accounts", count: null },
           ].map((item) => (
@@ -407,7 +606,135 @@ export default function UdhariPage() {
         </div>
       </div>
 
-      {/* ── Udhari Ledger Table ── */}
+      {/* ── Udhari / Advance Ledger Table ── */}
+      {tab === "advance" ? (
+        <div className="overflow-hidden rounded-2xl border border-purple-500/30 bg-luxury-graphite/85 backdrop-blur-xl shadow-luxury">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 border-b border-white/[0.08] bg-purple-950/20">
+            <div>
+              <h3 className="font-serif text-sm font-bold text-white flex items-center gap-2">
+                <Gem className="h-4 w-4 text-purple-400" />
+                <span>Customer Advance Deposits (अॅडव्हान्स जमा खाते)</span>
+              </h3>
+              <p className="text-[11px] text-luxury-muted">
+                Advance credits stored for customers. Apply them directly during Billing or refund if cancelled.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => openAdvanceModal(undefined, "deposit")}
+              className="flex items-center gap-1.5 rounded-xl bg-purple-500/20 border border-purple-400/50 px-3 py-1.5 text-xs font-bold text-purple-200 hover:bg-purple-500 hover:text-white transition"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>New Advance Deposit</span>
+            </button>
+          </div>
+          <div className="overflow-x-auto touch-scroll">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-white/[0.08] bg-white/[0.03] text-purple-300 uppercase font-semibold">
+                <tr>
+                  <th className="px-4 py-3.5">Customer Profile</th>
+                  <th className="px-4 py-3.5 text-right">Stored Advance Credit</th>
+                  <th className="px-4 py-3.5 text-right">Pending Udhari</th>
+                  <th className="px-4 py-3.5 text-center">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.06]">
+                {loading ? (
+                  <tr>
+                    <td colSpan={4} className="py-12 text-center text-luxury-muted">
+                      Loading customer advances...
+                    </td>
+                  </tr>
+                ) : advanceCustomers.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="py-12 text-center text-luxury-muted space-y-2">
+                      <p className="font-serif text-sm font-semibold text-white">
+                        No active customer advance deposits yet
+                      </p>
+                      <p className="text-[11px]">
+                        Click <strong>+ Advance Payment</strong> above to record a booking or advance deposit.
+                      </p>
+                    </td>
+                  </tr>
+                ) : (
+                  advanceCustomers.map((ac) => (
+                    <tr key={ac._id} className="hover:bg-white/[0.04] transition-colors">
+                      <td className="px-4 py-3">
+                        <p className="font-bold text-white">{ac.fullName}</p>
+                        <p className="text-[11px] font-mono text-luxury-gold">📞 {ac.mobileNumber}</p>
+                        <p className="text-[10px] text-luxury-muted">📍 {ac.address || "Visapur"}</p>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <span className="inline-block rounded-xl bg-purple-500/15 border border-purple-500/40 px-3 py-1 font-mono text-sm font-bold text-purple-300">
+                          {maskINR(ac.advanceBalanceRupees)}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono font-bold">
+                        {ac.outstandingUdhariRupees > 0 ? (
+                          <span className="text-rose-400">{maskINR(ac.outstandingUdhariRupees)} Due</span>
+                        ) : (
+                          <span className="text-emerald-400 text-[11px]">{maskINR(0)}</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-center">
+                        <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openAdvanceModal(
+                                { name: ac.fullName, phone: ac.mobileNumber, address: ac.address },
+                                "deposit"
+                              )
+                            }
+                            className="rounded-xl bg-emerald-600/20 border border-emerald-500/40 px-2.5 py-1 text-[11px] font-bold text-emerald-300 hover:bg-emerald-600 hover:text-white transition"
+                          >
+                            + Add
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openAdvanceModal(
+                                { name: ac.fullName, phone: ac.mobileNumber, address: ac.address },
+                                "refund"
+                              )
+                            }
+                            className="flex items-center gap-1 rounded-xl bg-rose-500/15 border border-rose-500/40 px-2.5 py-1 text-[11px] font-bold text-rose-300 hover:bg-rose-500 hover:text-white transition"
+                            title="Refund stored advance back to customer"
+                          >
+                            <Undo2 className="h-3 w-3" />
+                            <span>Refund</span>
+                          </button>
+                          <Link
+                            href={`/sales/billing`}
+                            className="rounded-xl bg-luxury-gold/20 border border-luxury-gold/40 px-2.5 py-1 text-[11px] font-bold text-luxury-gold-bright hover:bg-luxury-gold hover:text-black transition"
+                          >
+                            Use in Billing →
+                          </Link>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedKhataCustomer({
+                                name: ac.fullName,
+                                phone: ac.mobileNumber,
+                                address: ac.address,
+                              });
+                              setIsHistoryOpen(true);
+                            }}
+                            className="rounded-xl border border-white/15 bg-white/5 p-1.5 text-luxury-gold-champagne hover:bg-white/15 transition"
+                            title="View customer Khatabook ledger"
+                          >
+                            <History className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
       <div className="overflow-hidden rounded-2xl border border-white/[0.08] bg-luxury-graphite/80 backdrop-blur-xl shadow-luxury">
         <div className="flex items-center justify-between px-3 py-1.5 text-[11px] text-luxury-gold-champagne bg-luxury-gold/10 border-b border-white/[0.08] md:hidden">
           <span>👈 Swipe horizontally to view full recovery details 👉</span>
@@ -607,6 +934,272 @@ export default function UdhariPage() {
           </table>
         </div>
       </div>
+      )}
+
+      {/* ========================================================
+          MODAL 3: RECORD CUSTOMER ADVANCE PAYMENT / REFUND
+          ======================================================== */}
+      {isAdvanceOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-md overflow-y-auto modal-backdrop">
+          <div className="relative w-full max-w-lg rounded-2xl border border-purple-500/40 bg-luxury-graphite text-white shadow-2xl p-4 sm:p-6 my-2 sm:my-8 max-h-[92dvh] overflow-y-auto modal-content space-y-4">
+            <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
+              <div>
+                <h3 className="font-serif text-lg font-bold text-white flex items-center gap-2">
+                  <Gem className="h-5 w-5 text-purple-400" />
+                  <span>
+                    {advanceAction === "refund"
+                      ? "Refund Customer Advance"
+                      : "Record Customer Advance (अॅडव्हान्स जमा)"}
+                  </span>
+                </h3>
+                <p className="text-[11px] text-luxury-muted mt-0.5">
+                  {advanceAction === "refund"
+                    ? "Return stored advance balance to customer and update Cash Book"
+                    : "Store booking / advance deposit safely in customer Khata & Cash Book"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsAdvanceOpen(false)}
+                className="rounded-lg p-1.5 text-luxury-muted hover:bg-white/10 hover:text-white transition"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {advSuccessData ? (
+              <div className="py-5 text-center space-y-4">
+                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-400">
+                  <CheckCircle2 className="h-6 w-6" />
+                </div>
+                <div>
+                  <h4 className="font-serif text-base font-bold text-white">Advance Recorded! ✅</h4>
+                  <p className="text-xs text-luxury-muted mt-1">{advSuccessData.message}</p>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
+                  {advSuccessData.whatsappUrl && (
+                    <a
+                      href={advSuccessData.whatsappUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex-1 flex items-center justify-center gap-2 rounded-xl bg-[#25D366] py-2.5 text-xs font-bold text-white hover:brightness-105 transition"
+                    >
+                      <MessageCircle className="h-4 w-4" />
+                      <span>Send WhatsApp Receipt</span>
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsAdvanceOpen(false);
+                      setAdvSuccessData(null);
+                    }}
+                    className="flex-1 rounded-xl border border-white/20 bg-white/5 py-2.5 text-xs font-semibold text-white hover:bg-white/10 transition"
+                  >
+                    Done
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={handleAdvanceSubmit} className="space-y-4">
+                {/* Action Type Toggle (Deposit vs Refund) */}
+                <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-black/50 border border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => setAdvanceAction("deposit")}
+                    className={`rounded-lg py-2 text-xs font-bold transition ${
+                      advanceAction === "deposit"
+                        ? "bg-purple-500 text-white shadow-sm"
+                        : "text-luxury-muted hover:text-white"
+                    }`}
+                  >
+                    💎 Deposit Advance (जमा)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAdvanceAction("refund")}
+                    className={`rounded-lg py-2 text-xs font-bold transition ${
+                      advanceAction === "refund"
+                        ? "bg-rose-500 text-white shadow-sm"
+                        : "text-luxury-muted hover:text-white"
+                    }`}
+                  >
+                    ↩ Refund Advance
+                  </button>
+                </div>
+
+                {/* Customer Autocomplete */}
+                <CustomerAutocomplete
+                  customerName={advCustName}
+                  customerPhone={advCustPhone}
+                  customerAddress={advCustAddress}
+                  onNameChange={setAdvCustName}
+                  onPhoneChange={setAdvCustPhone}
+                  onAddressChange={setAdvCustAddress}
+                  defaultAddress="Visapur"
+                />
+
+                {/* Existing Customer Balance Snapshot */}
+                {advExistingSummary && (
+                  <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-white/10 bg-black/40 p-3 text-xs">
+                    <div>
+                      <span className="text-[10px] uppercase text-purple-300 font-bold block">
+                        Current Stored Advance
+                      </span>
+                      <span className="font-mono font-bold text-sm text-purple-300">
+                        {maskINR(advExistingSummary.advanceBalanceRupees)}
+                      </span>
+                    </div>
+                    <div className="text-right">
+                      <span className="text-[10px] uppercase text-rose-300 font-bold block">
+                        Pending Udhari Due
+                      </span>
+                      <span className="font-mono font-bold text-sm text-rose-400">
+                        {maskINR(advExistingSummary.outstandingUdhariRupees)}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Amount + Date */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase text-purple-300 mb-1">
+                      Amount (₹) *
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      min="1"
+                      required
+                      value={advAmount}
+                      onChange={(e) => setAdvAmount(e.target.value)}
+                      placeholder="e.g. 5000"
+                      className="w-full rounded-xl border border-purple-500/40 bg-black/60 px-3.5 py-2 text-sm font-mono font-bold text-white focus:border-purple-400 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase text-luxury-muted mb-1">
+                      Date
+                    </label>
+                    <input
+                      type="date"
+                      value={advDate}
+                      onChange={(e) => setAdvDate(e.target.value)}
+                      className="w-full rounded-xl border border-white/10 bg-black/60 px-3.5 py-2 text-xs text-white focus:border-luxury-gold focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Payment Mode */}
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-luxury-muted mb-1.5">
+                    Payment Mode
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setAdvMode("cash")}
+                      className={`rounded-xl py-2 text-xs font-bold border transition ${
+                        advMode === "cash"
+                          ? "bg-emerald-500/20 border-emerald-500 text-emerald-300"
+                          : "bg-black/40 border-white/10 text-luxury-muted hover:text-white"
+                      }`}
+                    >
+                      💵 Cash (Rojmel)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAdvMode("online")}
+                      className={`rounded-xl py-2 text-xs font-bold border transition ${
+                        advMode === "online"
+                          ? "bg-sky-500/20 border-sky-500 text-sky-300"
+                          : "bg-black/40 border-white/10 text-luxury-muted hover:text-white"
+                      }`}
+                    >
+                      📲 Online / UPI
+                    </button>
+                  </div>
+                </div>
+
+                {/* Allocation Choice if depositing and customer has Udhari */}
+                {advanceAction === "deposit" && advExistingSummary && advExistingSummary.outstandingUdhariRupees > 0 && (
+                  <div className="rounded-xl border border-amber-500/30 bg-amber-950/20 p-3 space-y-2 text-xs">
+                    <span className="font-bold text-amber-300 block text-[11px]">
+                      This customer has {maskINR(advExistingSummary.outstandingUdhariRupees)} Pending Udhari:
+                    </span>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setAdvAllocationMode("advance_only")}
+                        className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold border text-left transition ${
+                          advAllocationMode === "advance_only"
+                            ? "border-purple-400 bg-purple-500/25 text-white"
+                            : "border-white/10 bg-black/40 text-luxury-muted"
+                        }`}
+                      >
+                        Keep Full Amount in Advance
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAdvAllocationMode("clear_udhari_first")}
+                        className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold border text-left transition ${
+                          advAllocationMode === "clear_udhari_first"
+                            ? "border-emerald-400 bg-emerald-500/25 text-white"
+                            : "border-white/10 bg-black/40 text-luxury-muted"
+                        }`}
+                      >
+                        Clear Udhari First, Rest Advance
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Booking / Purpose Notes */}
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-luxury-muted mb-1">
+                    Booking / Purpose Notes (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={advNotes}
+                    onChange={(e) => setAdvNotes(e.target.value)}
+                    placeholder="e.g. Gold ring order advance / Diwali deposit"
+                    className="w-full rounded-xl border border-white/10 bg-black/60 px-3.5 py-2 text-xs text-white placeholder:text-neutral-500 focus:border-purple-400 focus:outline-none"
+                  />
+                </div>
+
+                {/* Footer */}
+                <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-white/[0.08]">
+                  <button
+                    type="button"
+                    onClick={() => setIsAdvanceOpen(false)}
+                    className="rounded-xl border border-white/15 px-4 py-2 text-xs font-semibold text-white/80 hover:bg-white/10 transition"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submittingAdvance}
+                    className={`btn-3d rounded-xl px-5 py-2 text-xs font-bold shadow-lg transition disabled:opacity-50 ${
+                      advanceAction === "refund"
+                        ? "bg-rose-600 hover:bg-rose-500 text-white"
+                        : "bg-gradient-to-r from-purple-500 to-amber-500 text-white hover:brightness-110"
+                    }`}
+                  >
+                    {submittingAdvance
+                      ? "Saving..."
+                      : advanceAction === "refund"
+                      ? "Confirm Refund"
+                      : "Save Advance Deposit"}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* ========================================================
           MODAL 1: COLLECT UDHARI PAYMENT (CASH, ONLINE, ADVANCE)

@@ -160,6 +160,7 @@ export async function GET(req: NextRequest) {
         totalBilledRupees: c.totalBilledPaise / 100,
         totalPaidRupees: c.totalPaidPaise / 100,
         outstandingUdhariRupees: c.outstandingUdhariPaise / 100,
+        advanceBalanceRupees: (c.advanceBalancePaise || 0) / 100,
         lastPurchaseDate: c.lastPurchaseDate,
         recentItems: c.recentItems,
         isRepeat: c.isRepeat,

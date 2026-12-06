@@ -10,6 +10,7 @@ import FinanceLoan from "@/models/FinanceLoan";
 import FinancePayment from "@/models/FinancePayment";
 import StocktakeSession from "@/models/StocktakeSession";
 import StocktakeLine from "@/models/StocktakeLine";
+import Customer from "@/models/Customer";
 import AppSettings from "@/models/AppSettings";
 import { calculateMortgageInterest, getTodayIST } from "@/lib/mortgage-engine";
 import * as XLSX from "xlsx";
@@ -80,13 +81,23 @@ export async function GET(req: NextRequest, { params }: { params: { type: string
         };
       });
     } else if (type === "udhari") {
-      sheetName = "Customer Udhari Ledger";
+      sheetName = "Customer Udhari & Advance";
       filename = `sidheshwar_udhari_ledger_${todayStr}.xlsx`;
 
-      const udhariRecords = await SaleRecord.find({ balanceDuePaise: { $gt: 0 } })
-        .sort({ dueDate: 1, saleDate: -1 })
-        .lean();
+      const [udhariRecords, customersWithAdvance] = await Promise.all([
+        SaleRecord.find({ balanceDuePaise: { $gt: 0 } })
+          .sort({ dueDate: 1, saleDate: -1 })
+          .lean(),
+        Customer.find({ isActive: true, advanceBalancePaise: { $gt: 0 } }).lean(),
+      ]);
 
+      const advByPhone = new Map<string, number>();
+      for (const c of customersWithAdvance as any[]) {
+        const last10 = (c.mobileNumber || "").replace(/\D/g, "").slice(-10);
+        if (last10) advByPhone.set(last10, (c.advanceBalancePaise || 0) / 100);
+      }
+
+      const udhariPhonesSeen = new Set<string>();
       rows = udhariRecords.map((s: any) => {
         const d = s.saleDate ? new Date(s.saleDate).toLocaleDateString("en-IN") : "";
         const dueD = s.dueDate ? new Date(s.dueDate).toLocaleDateString("en-IN") : "Not Set";
@@ -94,12 +105,15 @@ export async function GET(req: NextRequest, { params }: { params: { type: string
         const totalPaidRs = (s.paidAmountPaise || 0) / 100;
         const billTotalRs = (s.sellingPricePaise || 0) / 100;
         const isOverdue = s.dueDate && new Date(s.dueDate) < new Date();
+        const last10 = (s.customer?.phone || "").replace(/\D/g, "").slice(-10);
+        if (last10) udhariPhonesSeen.add(last10);
 
         return {
           "Customer Name": s.customer?.name || "",
           "Mobile Number": s.customer?.phone || "",
           "Village / Address": s.customer?.address || "Visapur",
           "Pending Udhari (INR)": balDueRs,
+          "Stored Advance Credit (INR)": advByPhone.get(last10) || 0,
           "Total Bill (INR)": billTotalRs,
           "Paid Amount (INR)": totalPaidRs,
           "Promised Due Date": dueD,
@@ -111,6 +125,29 @@ export async function GET(req: NextRequest, { params }: { params: { type: string
           "Total Installments Paid": s.payments?.length || 0,
         };
       });
+
+      // Also include advance-only customers who have 0 pending udhari
+      for (const c of customersWithAdvance as any[]) {
+        const last10 = (c.mobileNumber || "").replace(/\D/g, "").slice(-10);
+        if (!udhariPhonesSeen.has(last10)) {
+          rows.push({
+            "Customer Name": c.fullName || "",
+            "Mobile Number": c.mobileNumber || "",
+            "Village / Address": c.address || "Visapur",
+            "Pending Udhari (INR)": 0,
+            "Stored Advance Credit (INR)": (c.advanceBalancePaise || 0) / 100,
+            "Total Bill (INR)": 0,
+            "Paid Amount (INR)": 0,
+            "Promised Due Date": "-",
+            "Overdue Status": "ADVANCE DEPOSIT",
+            "Purchased Item": "Customer Advance Credit",
+            "Item SKU": "-",
+            "Sale / Invoice No": c.customerId || "-",
+            "Sale Date": c.updatedAt ? new Date(c.updatedAt).toLocaleDateString("en-IN") : "",
+            "Total Installments Paid": 0,
+          });
+        }
+      }
     } else if (type === "inventory") {
       sheetName = metalType ? `${metalType.toUpperCase()} Stock` : "Showroom Inventory";
       filename = `sidheshwar_inventory_${metalType || "all"}_${todayStr}.xlsx`;

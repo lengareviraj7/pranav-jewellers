@@ -532,22 +532,40 @@ export async function POST(req: NextRequest) {
     });
 
     // Ensure Customer is saved / updated in the unified customer master directory
+    // and deduct applied advance credit if customer paid using stored Advance
     try {
       const cleanPhoneDigits = cleanCustPhone.replace(/\D/g, "");
-      await Customer.findOneAndUpdate(
-        { mobileNumber: cleanCustPhone },
-        {
-          $set: {
-            fullName: cleanCustName,
-            address: (customerAddress && customerAddress.trim()) || "Visapur",
-            isActive: true,
-          },
-          $setOnInsert: {
-            customerId: `CUST-${cleanPhoneDigits.slice(-6) || String(count + 1).padStart(4, "0")}`,
-          },
-        },
-        { upsert: true, new: true }
-      );
+      const last10 = cleanPhoneDigits.slice(-10);
+      const existingCust = await Customer.findOne({
+        $or: [
+          ...(last10 ? [{ mobileNumber: { $regex: `${last10}$` } }] : []),
+          { mobileNumber: cleanCustPhone },
+        ],
+      });
+
+      if (existingCust) {
+        existingCust.fullName = cleanCustName;
+        if (customerAddress && customerAddress.trim()) {
+          existingCust.address = customerAddress.trim();
+        }
+        existingCust.isActive = true;
+        if (advancePaise > 0 && (existingCust.advanceBalancePaise || 0) > 0) {
+          existingCust.advanceBalancePaise = Math.max(
+            0,
+            (existingCust.advanceBalancePaise || 0) - advancePaise
+          );
+        }
+        await existingCust.save();
+      } else {
+        await Customer.create({
+          customerId: `CUST-${cleanPhoneDigits.slice(-6) || String(count + 1).padStart(4, "0")}`,
+          fullName: cleanCustName,
+          mobileNumber: cleanCustPhone,
+          address: (customerAddress && customerAddress.trim()) || "Visapur",
+          advanceBalancePaise: 0,
+          isActive: true,
+        });
+      }
     } catch (custErr) {
       console.warn("Auto-saving customer directory error:", custErr);
     }

@@ -2,7 +2,7 @@ import mongoose, { Schema, Document, Model, Types } from "mongoose";
 
 export interface IAuditLog extends Document {
   action: string;
-  module: "gold_inventory" | "silver_inventory" | "used_metal" | "finance" | "auth" | "settings";
+  module: "gold_inventory" | "silver_inventory" | "used_metal" | "finance" | "auth" | "settings" | "sales" | "udhari";
   description: string;
   details?: Record<string, any>;
   performedBy?: Types.ObjectId;
@@ -15,7 +15,7 @@ const AuditLogSchema = new Schema<IAuditLog>(
     action: { type: String, required: true, trim: true },
     module: {
       type: String,
-      enum: ["gold_inventory", "silver_inventory", "used_metal", "finance", "auth", "settings"],
+      enum: ["gold_inventory", "silver_inventory", "used_metal", "finance", "auth", "settings", "sales", "udhari"],
       required: true,
     },
     description: { type: String, required: true },
