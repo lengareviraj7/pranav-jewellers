@@ -39,8 +39,15 @@ export async function GET(req: NextRequest) {
       salesByCustomerKey.set(key, existing);
     }
 
-    // 2. Fetch all registered customers in the Customer collection
-    const registeredCustomers = await Customer.find({ isActive: true }).lean();
+    // 2. Fetch registered Udhari/Advance customers (strictly exclude Gold Finance-only profiles with 0 advance)
+    const registeredCustomers = await Customer.find({
+      isActive: true,
+      $or: [
+        { modules: "udhari" },
+        { advanceBalancePaise: { $gt: 0 } },
+        { customerId: { $not: { $regex: "^SJ-CUST-" } } },
+      ],
+    }).lean();
 
     // 3. Build unified customer list
     const customerMap = new Map<string, any>();

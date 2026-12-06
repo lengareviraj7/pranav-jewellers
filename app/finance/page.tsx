@@ -39,7 +39,7 @@ import {
 } from "@/lib/mortgage-engine";
 import { TiltCard, AnimatedNumber } from "@/components/Motion";
 import { usePrivacy } from "@/components/PrivacyContext";
-import CustomerKhataModal, { KhataCustomer } from "@/components/CustomerKhataModal";
+import FinanceKhataModal, { FinanceKhataCustomer } from "@/components/FinanceKhataModal";
 
 interface Customer {
   id: string;
@@ -181,23 +181,26 @@ function FinanceDashboardContent() {
   // Specific Object Girvi Payment History & Receipts Modal
   const [viewHistoryLoan, setViewHistoryLoan] = useState<FinanceLoan | null>(null);
 
-  // Customer Full Lifetime Statement Modal (Khatabook view - You Gave / You Got)
+  // Pure Gold Finance Customer Statement Modal (Strictly isolated from Udhari)
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
-  const [selectedKhataCustomer, setSelectedKhataCustomer] = useState<KhataCustomer | null>(null);
+  const [selectedFinanceKhataCustomer, setSelectedFinanceKhataCustomer] = useState<FinanceKhataCustomer | null>(null);
 
-  const openHistoryModal = (customer: {
+  const openFinanceKhataModal = (customer: {
+    id?: string;
+    _id?: string;
     fullName?: string;
     name?: string;
     mobileNumber?: string;
     phone?: string;
     address?: string;
-    saleId?: string;
   }) => {
-    setSelectedKhataCustomer({
+    const cId = (customer.id || customer._id || "").toString();
+    if (!cId) return;
+    setSelectedFinanceKhataCustomer({
+      id: cId,
       name: customer.fullName || customer.name || "Customer",
       phone: customer.mobileNumber || customer.phone || "",
       address: customer.address || "Visapur",
-      saleId: customer.saleId,
     });
     setIsHistoryOpen(true);
   };
@@ -1079,10 +1082,10 @@ function FinanceDashboardContent() {
                           onClick={(e) => {
                             e.stopPropagation();
                             setSelectedCustomerId(custId);
-                            openHistoryModal(cust);
+                            openFinanceKhataModal(cust);
                           }}
                           className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[10px] font-bold text-emerald-300 hover:bg-emerald-500 hover:text-white transition shadow-xs whitespace-nowrap"
-                          title="Open Customer Khatabook Ledger (जमा करा / You Got)"
+                          title="Open Gold Finance Customer Statement & Payment Collection"
                         >
                           जमा करा
                         </button>
@@ -1438,16 +1441,16 @@ function FinanceDashboardContent() {
                 </div>
 
                 <div className="flex items-center gap-2">
-                  {/* Direct Jama Kara Button -> opens Khatabook Ledger */}
+                  {/* Direct Jama Kara Button -> opens Pure Gold Finance Khatabook */}
                   <button
                     type="button"
                     onClick={() => {
                       if (selectedCustomer) {
-                        openHistoryModal(selectedCustomer);
+                        openFinanceKhataModal(selectedCustomer);
                       }
                     }}
                     className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-emerald-500 border border-emerald-400/60 px-3.5 py-1.5 text-xs font-bold text-white hover:brightness-105 active:scale-95 transition shadow-md shadow-emerald-950/40"
-                    title="Open Customer Khatabook Ledger (जमा करा / You Got)"
+                    title="Open Gold Finance Customer Statement & Collection"
                   >
                     <span>💵</span>
                     <span>जमा करा</span>
@@ -1696,11 +1699,11 @@ function FinanceDashboardContent() {
                       type="button"
                       onClick={() => {
                         if (selectedCustomer) {
-                          openHistoryModal(selectedCustomer);
+                          openFinanceKhataModal(selectedCustomer);
                         }
                       }}
                       className="flex items-center gap-1.5 rounded-xl border border-emerald-400 bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-500 transition shadow-sm"
-                      title="Open Customer Khatabook Ledger (जमा करा / You Got)"
+                      title="Open Gold Finance Customer Statement & Collection"
                     >
                       <span>💵</span>
                       <span>जमा करा</span>
@@ -2399,13 +2402,14 @@ function FinanceDashboardContent() {
       )}
 
       {/* ========================================================
-          MODAL: CUSTOMER KHATABOOK LEDGER & STATEMENT (You Gave / You Got)
+          MODAL: PURE GOLD FINANCE CUSTOMER STATEMENT & PAYMENT
           ======================================================== */}
-      {isHistoryOpen && selectedKhataCustomer && (
-        <CustomerKhataModal
-          customer={selectedKhataCustomer}
+      {isHistoryOpen && selectedFinanceKhataCustomer && (
+        <FinanceKhataModal
+          customer={selectedFinanceKhataCustomer}
           isOpen={isHistoryOpen}
           onClose={() => setIsHistoryOpen(false)}
+          onSelectLoanToPay={(loanToPay) => openPayModal(loanToPay)}
           onDataChanged={fetchData}
         />
       )}

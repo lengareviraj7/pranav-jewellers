@@ -15,18 +15,28 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const search = searchParams.get("search");
 
-  const filter: any = { isActive: true };
-  if (search && search.trim()) {
-    const q = search.trim();
-    filter.$or = [
-      { fullName: { $regex: q, $options: "i" } },
-      { mobileNumber: { $regex: q, $options: "i" } },
-      { customerId: { $regex: q, $options: "i" } },
-    ];
-  }
-
   try {
-    const customers = await Customer.find(filter).sort({ createdAt: -1 }).lean();
+    // Only include customers who belong to Gold Finance (registered in Finance or holding at least one FinanceLoan)
+    const allLoanCustomerIds = await FinanceLoan.distinct("customerId");
+    const financeScopeOr = [
+      { modules: "finance" },
+      { customerId: { $regex: "^SJ-CUST-" } },
+      ...(allLoanCustomerIds.length > 0 ? [{ _id: { $in: allLoanCustomerIds } }] : []),
+    ];
+
+    const finalFilter: any = { isActive: true, $and: [{ $or: financeScopeOr }] };
+    if (search && search.trim()) {
+      const q = search.trim();
+      finalFilter.$and.push({
+        $or: [
+          { fullName: { $regex: q, $options: "i" } },
+          { mobileNumber: { $regex: q, $options: "i" } },
+          { customerId: { $regex: q, $options: "i" } },
+        ],
+      });
+    }
+
+    const customers = await Customer.find(finalFilter).sort({ createdAt: -1 }).lean();
     const todayIST = getTodayIST();
 
     // Attach loan aggregates per customer
@@ -135,7 +145,11 @@ export async function POST(req: NextRequest) {
 
     if (existingCust) {
       if (address?.trim() && !existingCust.address) existingCust.address = address.trim();
-      if (fullName?.trim() && existingCust.fullName !== fullName.trim()) existingCust.fullName = fullName.trim();
+      if (fullName?.trim() && existingCust.fullName === "Customer") existingCust.fullName = fullName.trim();
+      const curMods: ("finance" | "udhari")[] = Array.isArray(existingCust.modules) ? existingCust.modules : [];
+      if (!curMods.includes("finance")) {
+        existingCust.modules = [...curMods, "finance"];
+      }
       await existingCust.save();
       return NextResponse.json({ success: true, customer: existingCust, alreadyExisted: true });
     }
@@ -152,6 +166,7 @@ export async function POST(req: NextRequest) {
       identificationType,
       identificationNumber: identificationNumber?.trim(),
       notes: notes?.trim(),
+      modules: ["finance"],
       isActive: true,
     });
 

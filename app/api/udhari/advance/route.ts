@@ -208,11 +208,16 @@ export async function POST(req: NextRequest) {
         mobileNumber: formattedPhone,
         address: customerAddress?.trim() || "Visapur",
         advanceBalancePaise: 0,
+        modules: ["udhari"],
         isActive: true,
       });
     } else {
       if (customerName.trim()) customerDoc.fullName = customerName.trim();
       if (customerAddress?.trim()) customerDoc.address = customerAddress.trim();
+      const curMods: ("finance" | "udhari")[] = Array.isArray(customerDoc.modules) ? customerDoc.modules : [];
+      if (!curMods.includes("udhari")) {
+        customerDoc.modules = [...curMods, "udhari"];
+      }
     }
 
     let udhariClearedPaise = 0;

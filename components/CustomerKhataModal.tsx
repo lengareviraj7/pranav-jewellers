@@ -88,7 +88,6 @@ export default function CustomerKhataModal({
   const [gotDueDate, setGotDueDate] = useState("");
   const [gotNotes, setGotNotes] = useState("");
 
-  const [objectInfo, setObjectInfo] = useState<any>(null);
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
@@ -133,11 +132,6 @@ export default function CustomerKhataModal({
       setTotalGave(data.totalGaveRupees || 0);
       setTotalGot(data.totalGotRupees || 0);
       setBalanceDue(data.balanceDueRupees || 0);
-      if (data.objectInfo) {
-        setObjectInfo(data.objectInfo);
-      } else {
-        setObjectInfo(null);
-      }
     } catch (err: any) {
       setError(err.message || "Failed to load customer khata");
     } finally {
@@ -328,11 +322,9 @@ export default function CustomerKhataModal({
             <div className="min-w-0">
               <h3 className="font-bold text-sm sm:text-base text-white truncate flex items-center gap-1.5 flex-wrap">
                 <span>{customer.name}</span>
-                {objectInfo && (
-                  <span className="rounded bg-amber-500/25 border border-amber-500/50 px-2 py-0.5 text-[10px] font-bold text-amber-300">
-                    🪙 {objectInfo.loanNumber} • {objectInfo.itemDescription || "Ornament"} ({objectInfo.grossWeight}g)
-                  </span>
-                )}
+                <span className="rounded bg-emerald-500/15 border border-emerald-500/40 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                  Udhari Khata
+                </span>
               </h3>
               <p className="text-[11px] text-neutral-400 font-mono truncate">
                 📞 {customer.phone} • {customer.address || "Visapur"}

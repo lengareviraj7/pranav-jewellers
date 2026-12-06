@@ -10,6 +10,7 @@ export interface ICustomer extends Document {
   identificationNumber?: string;
   notes?: string;
   advanceBalancePaise?: number; // Advance credit stored for customer (अॅडव्हान्स जमा)
+  modules?: ("finance" | "udhari")[];
   isActive: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -30,6 +31,7 @@ const CustomerSchema = new Schema<ICustomer>(
     identificationNumber: { type: String, trim: true },
     notes: { type: String, trim: true },
     advanceBalancePaise: { type: Number, default: 0, min: 0 },
+    modules: [{ type: String, enum: ["finance", "udhari"] }],
     isActive: { type: Boolean, default: true },
   },
   {

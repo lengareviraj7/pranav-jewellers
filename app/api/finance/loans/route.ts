@@ -147,18 +147,32 @@ export async function POST(req: NextRequest) {
           fullName: (customerName || "").trim() || "Customer",
           mobileNumber: last10 || customerPhone.trim(),
           address: (customerAddress || "").trim() || "Visapur",
+          modules: ["finance"],
           isActive: true,
         });
       } else {
+        let dirty = false;
         if (customerName?.trim() && customer.fullName === "Customer") {
           customer.fullName = customerName.trim();
-          await customer.save();
+          dirty = true;
         }
+        const curMods: ("finance" | "udhari")[] = Array.isArray(customer.modules) ? customer.modules : [];
+        if (!curMods.includes("finance")) {
+          customer.modules = [...curMods, "finance"];
+          dirty = true;
+        }
+        if (dirty) await customer.save();
       }
     }
 
     if (!customer) {
       return NextResponse.json({ success: false, error: "Customer selection or phone number is required" }, { status: 400 });
+    }
+
+    const curMods: ("finance" | "udhari")[] = Array.isArray(customer.modules) ? customer.modules : [];
+    if (!curMods.includes("finance")) {
+      customer.modules = [...curMods, "finance"];
+      await customer.save();
     }
 
     const numPrincipal = Number(principalRupees);

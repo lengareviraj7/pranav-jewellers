@@ -4,16 +4,13 @@ import connectToDatabase from "@/lib/mongodb";
 import SaleRecord from "@/models/SaleRecord";
 import Customer from "@/models/Customer";
 import CashTransaction from "@/models/CashTransaction";
-import FinanceLoan from "@/models/FinanceLoan";
-import FinancePayment from "@/models/FinancePayment";
 import UdhariReminder from "@/models/UdhariReminder";
 import AuditLog from "@/models/AuditLog";
-import { calculateLoanLedger } from "@/lib/mortgage-engine";
 
 export const dynamic = "force-dynamic";
 
 // GET /api/udhari/entry?phone=...
-// Returns complete chronological ledger entries for a customer (You Gave vs You Got)
+// Returns complete chronological Udhari & Advance ledger entries for a customer (strictly isolated from Gold Finance)
 export async function GET(req: NextRequest) {
   try {
     const sessionUser = await authenticateRequest(req);
@@ -25,144 +22,14 @@ export async function GET(req: NextRequest) {
     const name = (searchParams.get("name") || "").trim();
     const saleId = (searchParams.get("saleId") || "").trim();
 
-    // ─────────────────────────────────────────────────────────────
-    // CASE 0: Specific Finance Loan ID requested (Single Object Khata)
-    // ─────────────────────────────────────────────────────────────
-    if (saleId) {
-      try {
-        const specificLoan = await FinanceLoan.findById(saleId).populate("customerId").lean();
-        if (specificLoan) {
-          const lNum = specificLoan.loanNumber || "LOAN";
-          const lDate = new Date(specificLoan.mortgageDate || (specificLoan as any).createdAt);
-          const itemDesc = specificLoan.pledgedItems?.[0]?.description
-            ? `Girvi Loan (${lNum}) • ${specificLoan.pledgedItems[0].description}`
-            : `Girvi Loan (${lNum})`;
-          const principalPaise = specificLoan.originalPrincipalPaise || 0;
-
-          const rawEvents: Array<{
-            id: string;
-            type: "gave" | "got";
-            amountPaise: number;
-            date: Date;
-            description: string;
-            saleNumber: string;
-            saleId: string;
-            paymentMode?: string;
-          }> = [];
-
-          // 1. Principal given for this specific object
-          rawEvents.push({
-            id: `loan_${specificLoan._id.toString()}`,
-            type: "gave",
-            amountPaise: principalPaise,
-            date: lDate,
-            description: itemDesc,
-            saleNumber: lNum,
-            saleId: specificLoan._id.toString(),
-          });
-
-          // 2. Payments for this specific object
-          const payments = await FinancePayment.find({ loanId: specificLoan._id }).sort({ paymentDate: 1, createdAt: 1 }).lean();
-          const todayIST = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-          const ledger = calculateLoanLedger({
-            mortgageDate: specificLoan.mortgageDate,
-            originalPrincipalRupees: principalPaise / 100,
-            asOfDate: todayIST,
-            monthlyRate: specificLoan.monthlyRate || 2,
-            interestMode: specificLoan.interestMode || "yearly_compound",
-            payments: payments as any[],
-          });
-
-          if (ledger.totalAccruedInterestPaise > 0) {
-            rawEvents.push({
-              id: `loan_int_${specificLoan._id.toString()}`,
-              type: "gave",
-              amountPaise: ledger.totalAccruedInterestPaise,
-              date: new Date(),
-              description: `Accrued Interest (${lNum}) • ${ledger.elapsedDescription} @ ${specificLoan.monthlyRate || 2}%/mo`,
-              saleNumber: lNum,
-              saleId: specificLoan._id.toString(),
-            });
-          }
-
-          for (const pay of payments) {
-            const pDate = new Date(pay.paymentDate || (pay as any).createdAt);
-            const pNum = pay.receiptNumber || "RCP";
-            const desc = pay.notes
-              ? `Girvi Pay (${pNum}): ${pay.notes}`
-              : `Girvi Pay (${pNum}) • ${pay.paymentMethod || "Cash"}`;
-
-            rawEvents.push({
-              id: `fpay_${pay._id.toString()}`,
-              type: "got",
-              amountPaise: pay.totalAmountPaise || 0,
-              date: pDate,
-              description: desc,
-              saleNumber: pNum,
-              saleId: pay.loanId?.toString() || pay._id.toString(),
-              paymentMode: pay.paymentMethod || "cash",
-            });
-          }
-
-          rawEvents.sort((a, b) => a.date.getTime() - b.date.getTime());
-
-          let runningBalance = 0;
-          const ledgerEntries = rawEvents.map((ev) => {
-            if (ev.type === "gave") {
-              runningBalance += ev.amountPaise;
-            } else {
-              runningBalance = Math.max(0, runningBalance - ev.amountPaise);
-            }
-            return {
-              id: ev.id,
-              type: ev.type,
-              amountPaise: ev.amountPaise,
-              amountRupees: ev.amountPaise / 100,
-              date: ev.date.toISOString(),
-              description: ev.description,
-              saleNumber: ev.saleNumber,
-              saleId: ev.saleId,
-              paymentMode: ev.paymentMode,
-              runningBalancePaise: runningBalance,
-              runningBalanceRupees: runningBalance / 100,
-            };
-          });
-
-          const totalGavePaise = ledgerEntries.filter((e) => e.type === "gave").reduce((s, e) => s + e.amountPaise, 0);
-          const totalGotPaise = ledgerEntries.filter((e) => e.type === "got").reduce((s, e) => s + e.amountPaise, 0);
-          const balanceDuePaise = Math.max(0, totalGavePaise - totalGotPaise);
-
-          const custData: any = specificLoan.customerId;
-          return NextResponse.json({
-            success: true,
-            customer: {
-              name: custData?.fullName || name || "Customer",
-              phone: custData?.mobileNumber || phone || "",
-              address: custData?.address || "Visapur",
-            },
-            entries: [...ledgerEntries].reverse(),
-            totalGaveRupees: totalGavePaise / 100,
-            totalGotRupees: totalGotPaise / 100,
-            balanceDueRupees: balanceDuePaise / 100,
-            objectInfo: {
-              loanNumber: lNum,
-              itemDescription: specificLoan.pledgedItems?.[0]?.description,
-              grossWeight: specificLoan.pledgedItems?.[0]?.grossWeight,
-              monthlyRate: specificLoan.monthlyRate,
-            },
-          });
-        }
-      } catch (e) {
-        console.warn("Specific loan lookup failed, falling back to full ledger:", e);
-      }
-    }
-
-    if (!phone && !name) {
+    if (!phone && !name && !saleId) {
       return NextResponse.json({ error: "Customer phone or name is required" }, { status: 400 });
     }
 
     const cleanPhoneDigits = phone.replace(/\D/g, "");
-    const phoneFilter = cleanPhoneDigits
+    const phoneFilter = saleId
+      ? { _id: saleId }
+      : cleanPhoneDigits
       ? {
           $or: [
             { "customer.phone": { $regex: cleanPhoneDigits.slice(-10) } },
@@ -254,7 +121,7 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // Also look up any Customer profile and associated Girvi/Finance Loans & Payments
+    // Include standalone Advance Deposits / Refunds logged for this customer (strictly Udhari/Advance ONLY)
     try {
       const custFilter = cleanPhoneDigits
         ? {
@@ -272,7 +139,7 @@ export async function GET(req: NextRequest) {
         if (!primaryCust.phone) primaryCust.phone = firstCust.mobileNumber;
         if (firstCust.address) primaryCust.address = firstCust.address;
 
-        // Also include standalone Advance Deposits / Refunds logged for this customer
+        // Include standalone Advance Deposits / Refunds logged for this customer
         const last10 = cleanPhoneDigits.slice(-10);
         const advLogs = await AuditLog.find({
           action: { $in: ["CUSTOMER_ADVANCE_DEPOSIT", "CUSTOMER_ADVANCE_REFUND"] },
@@ -299,84 +166,9 @@ export async function GET(req: NextRequest) {
             paymentMode: det.paymentMode || "cash",
           });
         }
-
-        const custIds = matchingCustomers.map((c: any) => c._id);
-        const loans = await FinanceLoan.find({ customerId: { $in: custIds } }).lean();
-        const loanIds = loans.map((l: any) => l._id);
-        const payments = await FinancePayment.find({ loanId: { $in: loanIds } })
-          .sort({ paymentDate: 1, createdAt: 1 })
-          .lean();
-
-        const todayIST = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-        const paymentsByLoanMap = new Map<string, any[]>();
-        for (const p of payments) {
-          const k = (p as any).loanId.toString();
-          if (!paymentsByLoanMap.has(k)) paymentsByLoanMap.set(k, []);
-          paymentsByLoanMap.get(k)!.push(p);
-        }
-
-        // 1. Loans issued + accrued interest (YOU GAVE)
-        for (const loan of loans) {
-          const lDate = new Date(loan.mortgageDate || (loan as any).createdAt);
-          const lNum = loan.loanNumber || "LOAN";
-          const desc = loan.pledgedItems?.[0]?.description
-            ? `Girvi Loan (${lNum}) • ${loan.pledgedItems[0].description}`
-            : `Girvi Loan (${lNum})`;
-
-          rawEvents.push({
-            id: `loan_${loan._id.toString()}`,
-            type: "gave",
-            amountPaise: loan.originalPrincipalPaise || 0,
-            date: lDate,
-            description: desc,
-            saleNumber: lNum,
-            saleId: loan._id.toString(),
-          });
-
-          const loanPays = paymentsByLoanMap.get(loan._id.toString()) || [];
-          const ledger = calculateLoanLedger({
-            mortgageDate: loan.mortgageDate,
-            originalPrincipalRupees: (loan.originalPrincipalPaise || 0) / 100,
-            asOfDate: todayIST,
-            monthlyRate: loan.monthlyRate || 2,
-            interestMode: loan.interestMode || "yearly_compound",
-            payments: loanPays,
-          });
-          if (ledger.totalAccruedInterestPaise > 0) {
-            rawEvents.push({
-              id: `loan_int_${loan._id.toString()}`,
-              type: "gave",
-              amountPaise: ledger.totalAccruedInterestPaise,
-              date: new Date(),
-              description: `Accrued Interest (${lNum}) • ${ledger.elapsedDescription} @ ${loan.monthlyRate || 2}%/mo`,
-              saleNumber: lNum,
-              saleId: loan._id.toString(),
-            });
-          }
-        }
-
-        // 2. Payments received on loans (YOU GOT)
-        for (const pay of payments) {
-          const pDate = new Date(pay.paymentDate || (pay as any).createdAt);
-          const pNum = pay.receiptNumber || "RCP";
-          const desc = pay.notes
-            ? `Girvi Pay (${pNum}): ${pay.notes}`
-            : `Girvi Pay (${pNum}) • ${pay.paymentMethod || "Cash"}`;
-
-          rawEvents.push({
-            id: `fpay_${pay._id.toString()}`,
-            type: "got",
-            amountPaise: pay.totalAmountPaise || 0,
-            date: pDate,
-            description: desc,
-            saleNumber: pNum,
-            saleId: pay.loanId?.toString() || pay._id.toString(),
-            paymentMode: pay.paymentMethod || "cash",
-          });
-        }
       }
-    } catch (financeErr) {
-      console.warn("Could not query finance loans for khata:", financeErr);
+    } catch (advErr) {
+      console.warn("Could not query advance logs for udhari khata:", advErr);
     }
 
     // Sort all events chronologically (oldest first)
@@ -495,11 +287,16 @@ export async function POST(req: NextRequest) {
         fullName: finalCustName,
         mobileNumber: formattedPhone,
         address: finalCustAddress,
+        modules: ["udhari"],
         isActive: true,
       });
     } else {
       if (finalCustName && finalCustName !== "Customer") customerDoc.fullName = finalCustName;
       if (customerAddress && customerAddress.trim()) customerDoc.address = customerAddress.trim();
+      const curMods: ("finance" | "udhari")[] = Array.isArray(customerDoc.modules) ? customerDoc.modules : [];
+      if (!curMods.includes("udhari")) {
+        customerDoc.modules = [...curMods, "udhari"];
+      }
       await customerDoc.save();
     }
 
@@ -687,165 +484,32 @@ export async function POST(req: NextRequest) {
     }
 
     // ─────────────────────────────────────────────────────────────
-    // CASE B: YOU GOT ₹ (Credit / Payment Received)
+    // CASE B: YOU GOT ₹ (Credit / Payment Received - Strictly Udhari & Advance ONLY)
     // ─────────────────────────────────────────────────────────────
     if (action === "got") {
       const resolvedMode: "cash" | "online" = paymentMode === "online" ? "online" : "cash";
 
-      let targetLoan: any = null;
       let targetSale: any = null;
 
-      // 1. If specific saleId is provided, check if it's a FinanceLoan first, then SaleRecord
+      // 1. If specific saleId is provided, look up SaleRecord ONLY
       if (saleId) {
         try {
-          targetLoan = await FinanceLoan.findOne({
-            _id: saleId,
-            status: { $ne: "closed" },
-          });
+          targetSale = await SaleRecord.findById(saleId);
         } catch {
-          targetLoan = null;
-        }
-
-        if (!targetLoan) {
-          try {
-            targetSale = await SaleRecord.findById(saleId);
-          } catch {
-            targetSale = null;
-          }
+          targetSale = null;
         }
       }
 
-      // 2. If no targetLoan and no targetSale, find open SaleRecord or open FinanceLoan for this customer
-      if (!targetLoan && (!targetSale || targetSale.balanceDuePaise <= 0)) {
+      // 2. Otherwise find oldest pending Udhari SaleRecord for this customer
+      if (!targetSale || targetSale.balanceDuePaise <= 0) {
         targetSale = await SaleRecord.findOne({
-          $or: [{ "customer.phone": formattedPhone }, { "customer.phone": customerPhone }],
+          $or: [
+            ...(last10 ? [{ "customer.phone": { $regex: `${last10}$` } }] : []),
+            { "customer.phone": formattedPhone },
+            { "customer.phone": customerPhone },
+          ],
           balanceDuePaise: { $gt: 0 },
         }).sort({ saleDate: 1 }); // FIFO - oldest pending sale
-      }
-
-      if (!targetLoan && (!targetSale || targetSale.balanceDuePaise <= 0)) {
-        const custDocs = await Customer.find({
-          $or: [{ mobileNumber: formattedPhone }, { mobileNumber: customerPhone }],
-        }).lean();
-        const custIds = custDocs.map((c: any) => c._id);
-        if (custIds.length > 0) {
-          targetLoan = await FinanceLoan.findOne({
-            customerId: { $in: custIds },
-            status: { $ne: "closed" },
-          }).sort({ mortgageDate: 1 });
-        }
-      }
-
-      // If customer has an open Finance Loan targeted
-      if (targetLoan) {
-        // Record payment against Finance Loan (STRICT Interest First, then Principal!)
-        const todayIST = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-        const payDateStr = date ? new Date(date).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) : todayIST;
-        const existingPays = await FinancePayment.find({ loanId: targetLoan._id })
-          .sort({ paymentDate: 1, createdAt: 1 })
-          .lean();
-
-        const ledgerBefore = calculateLoanLedger({
-          mortgageDate: targetLoan.mortgageDate,
-          originalPrincipalRupees: (targetLoan.originalPrincipalPaise || 0) / 100,
-          asOfDate: payDateStr,
-          monthlyRate: targetLoan.monthlyRate || 2,
-          interestMode: targetLoan.interestMode || "yearly_compound",
-          payments: existingPays as any[],
-        });
-
-        if (amountPaise > ledgerBefore.totalDuePaise + 1) {
-          return NextResponse.json(
-            {
-              success: false,
-              error: `Amount received (₹${numAmount.toLocaleString("en-IN")}) exceeds loan due of ₹${ledgerBefore.totalDueRupees.toLocaleString("en-IN")}.`,
-            },
-            { status: 400 }
-          );
-        }
-
-        const intPaise = Math.min(amountPaise, ledgerBefore.unpaidInterestPaise);
-        const prinPaise = Math.min(amountPaise - intPaise, ledgerBefore.outstandingPrincipalPaise);
-        const prevPrincipalPaise = ledgerBefore.outstandingPrincipalPaise;
-        const remainingPrincipalPaise = Math.max(0, prevPrincipalPaise - prinPaise);
-
-        const custId = targetLoan.customerId?._id || targetLoan.customerId || (customerDoc ? customerDoc._id : null);
-
-        // Generate unique FinancePayment receipt number
-        const payCount = await FinancePayment.countDocuments();
-        let pSeq = payCount + 1;
-        let receiptNumber = `SJ-RCP-${new Date().getFullYear()}-${String(pSeq).padStart(4, "0")}`;
-        while (await FinancePayment.exists({ receiptNumber })) {
-          pSeq++;
-          receiptNumber = `SJ-RCP-${new Date().getFullYear()}-${String(pSeq).padStart(4, "0")}`;
-        }
-
-        const newPayment = await FinancePayment.create({
-          loanId: targetLoan._id,
-          customerId: custId,
-          receiptNumber,
-          paymentDate: payDateStr,
-          totalAmountPaise: amountPaise,
-          interestAppliedPaise: intPaise,
-          principalAppliedPaise: prinPaise,
-          paymentMethod: resolvedMode,
-          previousOutstandingPrincipalPaise: prevPrincipalPaise,
-          newOutstandingPrincipalPaise: remainingPrincipalPaise,
-          notes: notes || "Payment received via Customer Khatabook",
-        });
-
-        const evalDate = payDateStr > todayIST ? payDateStr : todayIST;
-        const ledgerAfter = calculateLoanLedger({
-          mortgageDate: targetLoan.mortgageDate,
-          originalPrincipalRupees: (targetLoan.originalPrincipalPaise || 0) / 100,
-          asOfDate: evalDate,
-          monthlyRate: targetLoan.monthlyRate || 2,
-          interestMode: targetLoan.interestMode || "yearly_compound",
-          payments: [...(existingPays as any[]), newPayment.toObject()],
-        });
-
-        targetLoan.totalInterestPaidPaise = ledgerAfter.totalInterestPaidPaise;
-        targetLoan.totalPrincipalPaidPaise = ledgerAfter.totalPrincipalPaidPaise;
-        targetLoan.currentOutstandingPrincipalPaise = ledgerAfter.outstandingPrincipalPaise;
-        targetLoan.accruedInterestPaise = ledgerAfter.unpaidInterestPaise;
-        targetLoan.totalOutstandingDuePaise = ledgerAfter.totalDuePaise;
-        targetLoan.asOfDateLastCalculated = evalDate;
-        targetLoan.status = ledgerAfter.outstandingPrincipalPaise <= 0 && ledgerAfter.unpaidInterestPaise <= 0 ? "closed" : "partially_paid";
-        if (targetLoan.status === "closed") targetLoan.closedDate = new Date();
-        await targetLoan.save();
-
-        // Record itemized entries in CashTransaction using valid schema enum categories
-        if (resolvedMode === "cash") {
-          if (intPaise > 0) {
-            await CashTransaction.create({
-              transactionType: "credit",
-              category: "loan_interest",
-              amountPaise: intPaise,
-              purpose: `Gold Loan Interest (Khata): ${finalCustName} [${targetLoan.loanNumber} • ${receiptNumber}]`,
-              referenceId: receiptNumber,
-              performedBy: (sessionUser as any).userId || (sessionUser as any).id,
-              date: txnDate,
-              notes: notes || "Interest collected via Customer Khata Ledger",
-            });
-          }
-          if (prinPaise > 0) {
-            await CashTransaction.create({
-              transactionType: "credit",
-              category: "loan_principal",
-              amountPaise: prinPaise,
-              purpose: `Gold Loan Principal (Khata): ${finalCustName} [${targetLoan.loanNumber} • ${receiptNumber}]`,
-              referenceId: receiptNumber,
-              performedBy: (sessionUser as any).userId || (sessionUser as any).id,
-              date: txnDate,
-              notes: notes || "Principal collected via Customer Khata Ledger",
-            });
-          }
-        }
-
-        return NextResponse.json({
-          success: true,
-          message: `Payment of ₹${numAmount.toLocaleString("en-IN")} recorded (Interest ₹${(intPaise / 100).toLocaleString("en-IN")} + Principal ₹${(prinPaise / 100).toLocaleString("en-IN")}) on loan ${targetLoan.loanNumber}.`,
-        });
       }
 
       // If customer has an open sale, allocate to it
