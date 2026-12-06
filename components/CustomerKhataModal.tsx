@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowLeft,
   Phone,
@@ -88,6 +89,22 @@ export default function CustomerKhataModal({
   const [gotNotes, setGotNotes] = useState("");
 
   const [objectInfo, setObjectInfo] = useState<any>(null);
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isOpen, onClose]);
 
   // Toast feedback
   const showToast = (msg: string) => {
@@ -134,7 +151,7 @@ export default function CustomerKhataModal({
     }
   }, [isOpen, customer, fetchLedger]);
 
-  if (!isOpen || !customer) return null;
+  if (!isOpen || !customer || !mounted) return null;
 
   // Initials for avatar
   const initials = customer.name
@@ -279,20 +296,27 @@ export default function CustomerKhataModal({
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md overflow-hidden modal-backdrop">
+  return createPortal(
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/85 backdrop-blur-md overflow-hidden p-0 sm:p-4"
+    >
       {/* Main Full-Height Khatabook Container */}
-      <div className="relative flex flex-col w-full h-full sm:h-[92dvh] sm:max-w-2xl sm:rounded-2xl border border-white/10 bg-[#0f0f12] text-white shadow-2xl overflow-hidden">
+      <div className="relative flex flex-col w-full h-[100dvh] sm:h-[90dvh] sm:max-w-2xl sm:rounded-2xl border border-white/10 bg-[#0f0f12] text-white shadow-2xl overflow-hidden">
         {/* ── TOP HEADER ── */}
-        <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#141419] px-3 sm:px-4 py-3">
-          <div className="flex items-center gap-3">
+        <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#141419] px-3 sm:px-4 py-3 shrink-0">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             {/* Back Button */}
             <button
+              type="button"
               onClick={onClose}
-              className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/[0.06] text-white hover:bg-white/[0.12] active:scale-95 transition"
-              title="Back to Khata list"
+              className="flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl border border-luxury-gold/40 bg-luxury-gold/15 text-luxury-gold-bright hover:bg-luxury-gold hover:text-black active:scale-95 transition font-bold text-xs shrink-0"
+              title="Back to previous screen"
             >
-              <ArrowLeft className="h-5 w-5" />
+              <ArrowLeft className="h-4 w-4" />
+              <span>Back</span>
             </button>
 
             {/* Profile Avatar Circle */}
@@ -907,6 +931,7 @@ export default function CustomerKhataModal({
           </div>
         </div>
       )}
-    </div>
+    </div>,
+    document.body
   );
 }
