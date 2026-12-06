@@ -193,6 +193,7 @@ function FinanceDashboardContent() {
     mobileNumber?: string;
     phone?: string;
     address?: string;
+    loanId?: string;
   }) => {
     const cId = (customer.id || customer._id || "").toString();
     if (!cId) return;
@@ -201,6 +202,7 @@ function FinanceDashboardContent() {
       name: customer.fullName || customer.name || "Customer",
       phone: customer.mobileNumber || customer.phone || "",
       address: customer.address || "Visapur",
+      loanId: customer.loanId,
     });
     setIsHistoryOpen(true);
   };
@@ -1084,6 +1086,18 @@ function FinanceDashboardContent() {
                             setSelectedCustomerId(custId);
                             openFinanceKhataModal(cust);
                           }}
+                          className="rounded-lg border border-luxury-gold/40 bg-luxury-gold/10 p-1.5 text-luxury-gold-champagne hover:bg-luxury-gold hover:text-black transition"
+                          title="View Gold Finance Customer History Passbook"
+                        >
+                          <History className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedCustomerId(custId);
+                            openFinanceKhataModal(cust);
+                          }}
                           className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[10px] font-bold text-emerald-300 hover:bg-emerald-500 hover:text-white transition shadow-xs whitespace-nowrap"
                           title="Open Gold Finance Customer Statement & Payment Collection"
                         >
@@ -1365,6 +1379,28 @@ function FinanceDashboardContent() {
                                     </button>
                                   )}
 
+                                  {/* Customer Finance Passbook History */}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const c = loan.customerId;
+                                      const cId = (c?._id || c?.id || c || "").toString();
+                                      if (cId) {
+                                        openFinanceKhataModal({
+                                          id: cId,
+                                          fullName: c?.fullName,
+                                          mobileNumber: c?.mobileNumber,
+                                          address: c?.address,
+                                          loanId: (loan.id || loan._id).toString(),
+                                        });
+                                      }
+                                    }}
+                                    className="rounded-lg border border-luxury-gold/30 bg-luxury-gold/10 p-1 text-luxury-gold-champagne hover:bg-luxury-gold hover:text-black transition"
+                                    title="View Gold Finance Khatabook History (You Gave / You Got)"
+                                  >
+                                    <History className="h-3.5 w-3.5" />
+                                  </button>
+
                                   {/* Specific Object Statement / History */}
                                   <button
                                     type="button"
@@ -1440,7 +1476,22 @@ function FinanceDashboardContent() {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  {/* History Button -> opens Gold Finance Khatabook Passbook */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (selectedCustomer) {
+                        openFinanceKhataModal(selectedCustomer);
+                      }
+                    }}
+                    className="flex items-center gap-1.5 rounded-xl border border-luxury-gold/40 bg-luxury-gold/15 px-3 py-1.5 text-xs font-bold text-luxury-gold-champagne hover:bg-luxury-gold hover:text-black transition"
+                    title="View Gold Finance Lifetime History Passbook"
+                  >
+                    <History className="h-3.5 w-3.5" />
+                    <span>History</span>
+                  </button>
+
                   {/* Direct Jama Kara Button -> opens Pure Gold Finance Khatabook */}
                   <button
                     type="button"
@@ -1694,7 +1745,20 @@ function FinanceDashboardContent() {
                     <BookOpen className="h-4 w-4 text-luxury-gold" />
                     <span>Customer Khata Ledger (कर्ज खातेवही)</span>
                   </h3>
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (selectedCustomer) {
+                          openFinanceKhataModal(selectedCustomer);
+                        }
+                      }}
+                      className="flex items-center gap-1.5 rounded-xl border border-luxury-gold/40 bg-luxury-gold/15 px-3 py-1.5 text-xs font-bold text-luxury-gold-champagne hover:bg-luxury-gold hover:text-black transition"
+                      title="View Gold Finance Customer History Passbook"
+                    >
+                      <History className="h-3.5 w-3.5" />
+                      <span>History</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => {
@@ -1871,6 +1935,28 @@ function FinanceDashboardContent() {
                                     title="Print Girvi Mortgage Voucher"
                                   >
                                     <Printer className="h-3.5 w-3.5" />
+                                  </button>
+
+                                  {/* Gold Finance Khatabook History Passbook (mirrors Udhari History) */}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const c = loan.customerId || selectedCustomer;
+                                      const cId = (c?._id || c?.id || c || "").toString();
+                                      if (cId) {
+                                        openFinanceKhataModal({
+                                          id: cId,
+                                          fullName: c?.fullName,
+                                          mobileNumber: c?.mobileNumber,
+                                          address: c?.address,
+                                          loanId: (loan.id || loan._id).toString(),
+                                        });
+                                      }
+                                    }}
+                                    className="rounded-lg border border-luxury-gold/30 bg-luxury-gold/10 p-1 text-luxury-gold-champagne hover:bg-luxury-gold hover:text-black transition"
+                                    title="View Gold Finance History Passbook (You Gave / You Got)"
+                                  >
+                                    <History className="h-3.5 w-3.5" />
                                   </button>
 
                                   {/* Specific Object History & Receipts */}
