@@ -12,7 +12,7 @@ import StocktakeSession from "@/models/StocktakeSession";
 import StocktakeLine from "@/models/StocktakeLine";
 import Customer from "@/models/Customer";
 import AppSettings from "@/models/AppSettings";
-import { calculateMortgageInterest, getTodayIST } from "@/lib/mortgage-engine";
+import { calculateLoanLedger, getTodayIST } from "@/lib/mortgage-engine";
 import * as XLSX from "xlsx";
 
 export const dynamic = "force-dynamic";
@@ -269,30 +269,28 @@ export async function GET(req: NextRequest, { params }: { params: { type: string
         .sort({ createdAt: -1 })
         .lean();
 
+      const loanIds = loans.map((l: any) => l._id);
+      const loanPays = await FinancePayment.find({ loanId: { $in: loanIds } })
+        .sort({ paymentDate: 1, createdAt: 1 })
+        .lean();
+      const payMap = new Map<string, any[]>();
+      for (const p of loanPays) {
+        const k = (p as any).loanId.toString();
+        if (!payMap.has(k)) payMap.set(k, []);
+        payMap.get(k)!.push(p);
+      }
+
       rows = loans.map((l: any) => {
         const c = l.customerId as any;
-        const currentPrincipal = l.currentOutstandingPrincipalPaise ?? l.originalPrincipalPaise;
-        let accruedInterest = 0;
-        let totalDue = currentPrincipal / 100;
-
-        if (l.status !== "closed") {
-          try {
-            const calc = calculateMortgageInterest({
-              mortgageDate: l.mortgageDate,
-              principalRupees: currentPrincipal / 100,
-              asOfDate: todayStr,
-              monthlyRate: l.monthlyRate,
-              interestMode: l.interestMode,
-            });
-            accruedInterest = calc.interestRupees;
-            totalDue = calc.totalDueRupees;
-          } catch {
-            accruedInterest = (l.accruedInterestPaise || 0) / 100;
-            totalDue = (currentPrincipal + (l.accruedInterestPaise || 0)) / 100;
-          }
-        }
-
-        const totalPaid = ((l.totalPrincipalPaidPaise || 0) + (l.totalInterestPaidPaise || 0)) / 100;
+        const ledger = calculateLoanLedger({
+          mortgageDate: l.mortgageDate,
+          originalPrincipalRupees: (l.originalPrincipalPaise || 0) / 100,
+          asOfDate: todayStr,
+          monthlyRate: l.monthlyRate || 2,
+          interestMode: l.interestMode || "yearly_compound",
+          payments: payMap.get(l._id.toString()) || [],
+        });
+        const isClosed = l.status === "closed";
 
         return {
           "Loan No": l.loanNumber || "",
@@ -304,11 +302,12 @@ export async function GET(req: NextRequest, { params }: { params: { type: string
           "Pledged Net Wt (g)": l.totalPledgedNetWeight || 0,
           "Monthly Rate (%)": l.monthlyRate || 0,
           "Interest Mode": (l.interestMode || "simple").toUpperCase(),
-          "Original Principal (INR)": (l.originalPrincipalPaise || 0) / 100,
-          "Outstanding Principal (INR)": currentPrincipal / 100,
-          "Accrued Interest (INR)": accruedInterest,
-          "Total Due (INR)": totalDue,
-          "Total Repaid (INR)": totalPaid,
+          "Original Principal (INR)": ledger.originalPrincipalRupees,
+          "Total Interest Accrued (INR)": ledger.totalAccruedInterestRupees,
+          "Outstanding Principal (INR)": isClosed ? 0 : ledger.outstandingPrincipalRupees,
+          "Unpaid Interest (INR)": isClosed ? 0 : ledger.unpaidInterestRupees,
+          "Total Due (INR)": isClosed ? 0 : ledger.totalDueRupees,
+          "Total Repaid (INR)": ledger.totalPaidRupees,
           "Loan Status": (l.status || "active").toUpperCase(),
         };
       });

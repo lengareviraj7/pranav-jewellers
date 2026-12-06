@@ -4,7 +4,7 @@ import connectToDatabase from "@/lib/mongodb";
 import Customer from "@/models/Customer";
 import FinanceLoan from "@/models/FinanceLoan";
 import FinancePayment from "@/models/FinancePayment";
-import { calculateMortgageInterest, getTodayIST } from "@/lib/mortgage-engine";
+import { calculateLoanLedger, getTodayIST } from "@/lib/mortgage-engine";
 
 export async function GET(req: NextRequest, { params }: { params: { id: string } }) {
   const sessionUser = await authenticateRequest(req);
@@ -21,6 +21,22 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
 
     const todayIST = getTodayIST();
     const rawLoans = await FinanceLoan.find({ customerId: id }).sort({ createdAt: -1 }).lean();
+    const loanIds = rawLoans.map((l: any) => l._id);
+
+    const payments = await FinancePayment.find({
+      $or: [{ customerId: id }, { loanId: { $in: loanIds } }],
+    })
+      .populate("loanId", "loanNumber")
+      .sort({ paymentDate: 1, createdAt: 1 })
+      .lean();
+
+    const paymentsByLoan = new Map<string, any[]>();
+    for (const p of payments) {
+      const lId = ((p as any).loanId?._id || (p as any).loanId)?.toString();
+      if (!lId) continue;
+      if (!paymentsByLoan.has(lId)) paymentsByLoan.set(lId, []);
+      paymentsByLoan.get(lId)!.push(p);
+    }
 
     let totalOriginalPrincipalPaise = 0;
     let totalOutstandingPrincipalPaise = 0;
@@ -29,68 +45,61 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
     let totalPrincipalPaidPaise = 0;
 
     const enrichedLoans = rawLoans.map((loan: any) => {
-      totalOriginalPrincipalPaise += loan.originalPrincipalPaise || 0;
-      totalInterestPaidPaise += loan.totalInterestPaidPaise || 0;
-      totalPrincipalPaidPaise += loan.totalPrincipalPaidPaise || 0;
+      const loanPayDocs = paymentsByLoan.get(loan._id.toString()) || [];
+      const ledger = calculateLoanLedger({
+        mortgageDate: loan.mortgageDate,
+        originalPrincipalRupees: (loan.originalPrincipalPaise || 0) / 100,
+        asOfDate: todayIST,
+        monthlyRate: loan.monthlyRate || 2,
+        interestMode: loan.interestMode || "yearly_compound",
+        payments: loanPayDocs,
+      });
 
-      const currentPrincipal = loan.currentOutstandingPrincipalPaise ?? loan.originalPrincipalPaise;
-      let accruedInterestRupees = 0;
-      let totalDueRupees = currentPrincipal / 100;
-      let calcEngineDetails: any = null;
+      totalOriginalPrincipalPaise += ledger.originalPrincipalPaise;
+      totalInterestPaidPaise += ledger.totalInterestPaidPaise;
+      totalPrincipalPaidPaise += ledger.totalPrincipalPaidPaise;
 
-      if (loan.status !== "closed") {
-        totalOutstandingPrincipalPaise += currentPrincipal;
-        try {
-          const calc = calculateMortgageInterest({
-            mortgageDate: loan.mortgageDate,
-            principalRupees: currentPrincipal / 100,
-            asOfDate: todayIST,
-            monthlyRate: loan.monthlyRate,
-            interestMode: loan.interestMode,
-          });
-          const totalInterestPaidRupees = (loan.totalInterestPaidPaise || 0) / 100;
-          accruedInterestRupees = Math.max(0, Math.round(calc.interestRupees - totalInterestPaidRupees));
-          totalDueRupees = (currentPrincipal / 100) + accruedInterestRupees;
-          calcEngineDetails = calc;
-          totalAccruedInterestPaise += Math.round(accruedInterestRupees * 100);
-        } catch {
-          const totalInterestPaidRupees = (loan.totalInterestPaidPaise || 0) / 100;
-          accruedInterestRupees = Math.max(0, ((loan.accruedInterestPaise || 0) / 100) - totalInterestPaidRupees);
-          totalDueRupees = (currentPrincipal / 100) + accruedInterestRupees;
-          totalAccruedInterestPaise += Math.round(accruedInterestRupees * 100);
-        }
+      const isClosed = loan.status === "closed";
+      const accruedInterestRupees = isClosed ? 0 : ledger.unpaidInterestRupees;
+      const outstandingPrincipalRupees = isClosed ? 0 : ledger.outstandingPrincipalRupees;
+      const totalDueRupees = isClosed ? 0 : ledger.totalDueRupees;
+
+      if (!isClosed) {
+        totalOutstandingPrincipalPaise += ledger.outstandingPrincipalPaise;
+        totalAccruedInterestPaise += ledger.unpaidInterestPaise;
       }
 
       return {
         ...loan,
         id: loan._id.toString(),
-        originalPrincipalRupees: (loan.originalPrincipalPaise || 0) / 100,
-        currentOutstandingPrincipalRupees: currentPrincipal / 100,
+        originalPrincipalRupees: ledger.originalPrincipalRupees,
+        currentOutstandingPrincipalRupees: outstandingPrincipalRupees,
+        totalAccruedInterestRupees: ledger.totalAccruedInterestRupees,
+        totalBillRupees: ledger.totalBillRupees,
         accruedInterestRupees,
         totalDueRupees,
-        totalInterestPaidRupees: (loan.totalInterestPaidPaise || 0) / 100,
-        totalPrincipalPaidRupees: (loan.totalPrincipalPaidPaise || 0) / 100,
-        calcEngineDetails,
+        totalInterestPaidRupees: ledger.totalInterestPaidRupees,
+        totalPrincipalPaidRupees: ledger.totalPrincipalPaidRupees,
+        totalPaidRupees: ledger.totalPaidRupees,
+        elapsedDescription: ledger.elapsedDescription,
+        calcEngineDetails: ledger,
       };
     });
 
     const activeLoans = enrichedLoans.filter((l) => l.status !== "closed");
     const closedLoans = enrichedLoans.filter((l) => l.status === "closed");
 
-    const payments = await FinancePayment.find({ customerId: id })
-      .populate("loanId", "loanNumber")
-      .sort({ paymentDate: -1, createdAt: -1 })
-      .lean();
-
-    const formattedPayments = payments.map((p: any) => ({
-      ...p,
-      id: p._id.toString(),
-      totalAmountRupees: p.totalAmountPaise / 100,
-      principalAppliedRupees: p.principalAppliedPaise / 100,
-      interestAppliedRupees: p.interestAppliedPaise / 100,
-      previousOutstandingPrincipalRupees: p.previousOutstandingPrincipalPaise / 100,
-      newOutstandingPrincipalRupees: p.newOutstandingPrincipalPaise / 100,
-    }));
+    const formattedPayments = [...payments]
+      .reverse()
+      .map((p: any) => ({
+        ...p,
+        id: p._id.toString(),
+        totalAmountRupees: p.totalAmountPaise / 100,
+        principalAppliedRupees: p.principalAppliedPaise / 100,
+        interestAppliedRupees: p.interestAppliedPaise / 100,
+        previousOutstandingPrincipalRupees: p.previousOutstandingPrincipalPaise / 100,
+        newOutstandingPrincipalRupees: p.newOutstandingPrincipalPaise / 100,
+      }));
 
     const totalPaidRupees = (totalInterestPaidPaise + totalPrincipalPaidPaise) / 100;
     const totalOutstandingDueRupees = (totalOutstandingPrincipalPaise + totalAccruedInterestPaise) / 100;

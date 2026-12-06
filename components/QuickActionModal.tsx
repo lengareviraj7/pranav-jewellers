@@ -988,9 +988,24 @@ export default function QuickActionModal({
                 <label className="block text-xs font-semibold text-luxury-charcoal mb-1">Total Received (₹) *</label>
                 <input
                   type="number"
+                  step="any"
                   required
                   value={paymentForm.totalAmountRupees}
-                  onChange={(e) => setPaymentForm({ ...paymentForm, totalAmountRupees: e.target.value })}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const n = parseFloat(val) || 0;
+                    const selectedLoan = loans.find((l) => (l.id || l._id) === paymentForm.loanId);
+                    const unpaidInt = selectedLoan ? (selectedLoan.accruedInterestRupees || 0) : 0;
+                    const remPrin = selectedLoan ? (selectedLoan.currentOutstandingPrincipalRupees ?? selectedLoan.originalPrincipalRupees ?? 0) : n;
+                    const intApplied = Math.min(Math.max(0, n), unpaidInt);
+                    const prinApplied = Math.min(Math.max(0, n - intApplied), remPrin);
+                    setPaymentForm({
+                      ...paymentForm,
+                      totalAmountRupees: val,
+                      interestAppliedRupees: String(Math.round(intApplied * 100) / 100),
+                      principalAppliedRupees: String(Math.round(prinApplied * 100) / 100),
+                    });
+                  }}
                   className="w-full rounded-xl border border-luxury-beige px-3 py-2 text-xs focus:border-luxury-gold focus:ring-1 focus:ring-luxury-gold focus:outline-none"
                 />
               </div>
@@ -999,8 +1014,21 @@ export default function QuickActionModal({
                 <label className="block text-xs font-semibold text-luxury-charcoal mb-1">Interest Applied (₹)</label>
                 <input
                   type="number"
+                  step="any"
                   value={paymentForm.interestAppliedRupees}
-                  onChange={(e) => setPaymentForm({ ...paymentForm, interestAppliedRupees: e.target.value })}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const selectedLoan = loans.find((l) => (l.id || l._id) === paymentForm.loanId);
+                    const unpaidInt = selectedLoan ? (selectedLoan.accruedInterestRupees || 0) : 0;
+                    const parsedInt = Math.max(0, Math.min(parseFloat(val) || 0, unpaidInt));
+                    const curPrin = parsedInt < unpaidInt ? 0 : (parseFloat(paymentForm.principalAppliedRupees) || 0);
+                    setPaymentForm({
+                      ...paymentForm,
+                      interestAppliedRupees: val,
+                      principalAppliedRupees: String(curPrin),
+                      totalAmountRupees: String(Math.round((parsedInt + curPrin) * 100) / 100),
+                    });
+                  }}
                   className="w-full rounded-xl border border-luxury-beige px-3 py-2 text-xs focus:border-luxury-gold focus:ring-1 focus:ring-luxury-gold focus:outline-none"
                 />
               </div>
@@ -1009,8 +1037,22 @@ export default function QuickActionModal({
                 <label className="block text-xs font-semibold text-luxury-charcoal mb-1">Principal Applied (₹)</label>
                 <input
                   type="number"
+                  step="any"
                   value={paymentForm.principalAppliedRupees}
-                  onChange={(e) => setPaymentForm({ ...paymentForm, principalAppliedRupees: e.target.value })}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const selectedLoan = loans.find((l) => (l.id || l._id) === paymentForm.loanId);
+                    const unpaidInt = selectedLoan ? (selectedLoan.accruedInterestRupees || 0) : 0;
+                    const remPrin = selectedLoan ? (selectedLoan.currentOutstandingPrincipalRupees ?? selectedLoan.originalPrincipalRupees ?? 0) : 0;
+                    const parsedPrin = Math.max(0, Math.min(parseFloat(val) || 0, remPrin));
+                    const reqInt = parsedPrin > 0 ? unpaidInt : (parseFloat(paymentForm.interestAppliedRupees) || 0);
+                    setPaymentForm({
+                      ...paymentForm,
+                      principalAppliedRupees: val,
+                      interestAppliedRupees: String(Math.round(reqInt * 100) / 100),
+                      totalAmountRupees: String(Math.round((reqInt + parsedPrin) * 100) / 100),
+                    });
+                  }}
                   className="w-full rounded-xl border border-luxury-beige px-3 py-2 text-xs focus:border-luxury-gold focus:ring-1 focus:ring-luxury-gold focus:outline-none"
                 />
               </div>

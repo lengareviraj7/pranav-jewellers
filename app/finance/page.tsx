@@ -32,7 +32,7 @@ import {
   Lock,
 } from "lucide-react";
 import {
-  calculateMortgageInterest,
+  calculateLoanLedger,
   getTodayIST,
   MortgageResult,
   formatINR,
@@ -74,9 +74,13 @@ interface FinanceLoan {
   totalPledgedGrossWeight: number;
   totalPledgedNetWeight: number;
   accruedInterestRupees: number;
+  totalAccruedInterestRupees?: number;
+  totalBillRupees?: number;
   totalDueRupees: number;
   totalInterestPaidRupees: number;
   totalPrincipalPaidRupees: number;
+  totalPaidRupees?: number;
+  elapsedDescription?: string;
   status: "active" | "partially_paid" | "overdue" | "closed";
   notes?: string;
   createdAt: string;
@@ -337,7 +341,7 @@ function FinanceDashboardContent() {
   // Cards: Total cash Financed, 2%, 2.5%, 3%, 1.5%, 1.75%
   const activeLoans = loans.filter((l) => l.status !== "closed");
   const totalCashFinanced = activeLoans.reduce(
-    (sum, l) => sum + (l.currentOutstandingPrincipalRupees || l.originalPrincipalRupees || 0),
+    (sum, l) => sum + (l.currentOutstandingPrincipalRupees ?? l.originalPrincipalRupees ?? 0),
     0
   );
 
@@ -345,10 +349,67 @@ function FinanceDashboardContent() {
     return activeLoans
       .filter((l) => Math.abs(l.monthlyRate - rate) < 0.05)
       .reduce(
-        (sum, l) => sum + (l.currentOutstandingPrincipalRupees || l.originalPrincipalRupees || 0),
+        (sum, l) => sum + (l.currentOutstandingPrincipalRupees ?? l.originalPrincipalRupees ?? 0),
         0
       );
   };
+
+  // Single source of truth for displaying any loan's principal, accrued interest, total bill, paid & net balance
+  const getLoanDisplayMetrics = useCallback((loan: FinanceLoan, targetDate: string = todayIST) => {
+    const payEvents = (loan.paymentHistory || []).map((p: any) => ({
+      paymentDate: p.paymentDate,
+      totalAmountPaise: p.totalAmountPaise ?? Math.round((p.totalAmountRupees || 0) * 100),
+      principalAppliedPaise: p.principalAppliedPaise,
+      interestAppliedPaise: p.interestAppliedPaise,
+      receiptNumber: p.receiptNumber,
+      createdAt: p.createdAt,
+    }));
+
+    try {
+      const ledger = calculateLoanLedger({
+        mortgageDate: loan.mortgageDate,
+        originalPrincipalRupees: loan.originalPrincipalRupees,
+        asOfDate: targetDate,
+        monthlyRate: loan.monthlyRate || 2,
+        interestMode: loan.interestMode || "yearly_compound",
+        payments: payEvents,
+      });
+      const isClosed = loan.status === "closed";
+      return {
+        originalPrincipal: Math.round(ledger.originalPrincipalRupees),
+        totalInterestAccrued: Math.round(ledger.totalAccruedInterestRupees),
+        totalBill: Math.round(ledger.totalBillRupees),
+        paid: Math.round(ledger.totalPaidRupees),
+        interestPaid: Math.round(ledger.totalInterestPaidRupees),
+        unpaidInterest: isClosed ? 0 : Math.round(ledger.unpaidInterestRupees),
+        remainingPrincipal: isClosed ? 0 : Math.round(ledger.outstandingPrincipalRupees),
+        remainingBalance: isClosed ? 0 : Math.round(ledger.totalDueRupees),
+        unpaidInterestExact: isClosed ? 0 : ledger.unpaidInterestRupees,
+        remainingPrincipalExact: isClosed ? 0 : ledger.outstandingPrincipalRupees,
+        totalDueExact: isClosed ? 0 : ledger.totalDueRupees,
+        elapsedDesc: ledger.elapsedDescription,
+      };
+    } catch {
+      const orig = Math.round(loan.originalPrincipalRupees || 0);
+      const isClosed = loan.status === "closed";
+      const totalAccrued = Math.round(loan.totalAccruedInterestRupees ?? loan.accruedInterestRupees ?? 0);
+      const paid = Math.round(loan.totalPaidRupees ?? ((loan.totalInterestPaidRupees || 0) + (loan.totalPrincipalPaidRupees || 0)));
+      return {
+        originalPrincipal: orig,
+        totalInterestAccrued: totalAccrued,
+        totalBill: Math.round(loan.totalBillRupees ?? (orig + totalAccrued)),
+        paid,
+        interestPaid: Math.round(loan.totalInterestPaidRupees || 0),
+        unpaidInterest: isClosed ? 0 : Math.round(loan.accruedInterestRupees || 0),
+        remainingPrincipal: isClosed ? 0 : Math.round(loan.currentOutstandingPrincipalRupees ?? orig),
+        remainingBalance: isClosed ? 0 : Math.round(loan.totalDueRupees || 0),
+        unpaidInterestExact: isClosed ? 0 : (loan.accruedInterestRupees || 0),
+        remainingPrincipalExact: isClosed ? 0 : (loan.currentOutstandingPrincipalRupees ?? orig),
+        totalDueExact: isClosed ? 0 : (loan.totalDueRupees || 0),
+        elapsedDesc: loan.elapsedDescription || "",
+      };
+    }
+  }, [todayIST]);
 
   const getRateCount = (rate: number) => {
     return activeLoans.filter((l) => Math.abs(l.monthlyRate - rate) < 0.05).length;
@@ -524,21 +585,47 @@ function FinanceDashboardContent() {
   // Open Payment Modal
   const openPayModal = (loan: FinanceLoan) => {
     setActiveLoanForPay(loan);
-    const accruedInterest = Math.round(loan.accruedInterestRupees || 0);
-    const currentPrincipal = loan.currentOutstandingPrincipalRupees ?? loan.originalPrincipalRupees ?? 0;
-    const initialAmount = accruedInterest > 0 ? accruedInterest : Math.min(1000, currentPrincipal);
-    setPayAmount(initialAmount.toString());
-    if (initialAmount <= accruedInterest) {
-      setPayInterestPortion(initialAmount.toString());
+    const defaultDate = getTodayIST();
+    const metrics = getLoanDisplayMetrics(loan, defaultDate);
+    const unpaidInterest = metrics.unpaidInterestExact;
+    const currentPrincipal = metrics.remainingPrincipalExact;
+    const initialAmount = unpaidInterest > 0 ? unpaidInterest : Math.min(1000, currentPrincipal);
+    const initStr = Number.isInteger(initialAmount) ? initialAmount.toString() : initialAmount.toFixed(2);
+    setPayAmount(initStr);
+    if (initialAmount <= unpaidInterest) {
+      setPayInterestPortion(initStr);
       setPayPrincipalPortion("0");
     } else {
-      setPayInterestPortion(accruedInterest.toString());
-      setPayPrincipalPortion(Math.min(initialAmount - accruedInterest, currentPrincipal).toString());
+      const intStr = Number.isInteger(unpaidInterest) ? unpaidInterest.toString() : unpaidInterest.toFixed(2);
+      const prinVal = Math.min(initialAmount - unpaidInterest, currentPrincipal);
+      const prinStr = Number.isInteger(prinVal) ? prinVal.toString() : prinVal.toFixed(2);
+      setPayInterestPortion(intStr);
+      setPayPrincipalPortion(prinStr);
     }
     setPayMode("cash");
-    setPayDate(getTodayIST());
+    setPayDate(defaultDate);
     setPayNotes("");
     setIsPayOpen(true);
+  };
+
+  // Compute live as-of-date metrics inside open Pay Modal
+  const activePayMetrics = useMemo(() => {
+    if (!activeLoanForPay) return null;
+    return getLoanDisplayMetrics(activeLoanForPay, payDate || todayIST);
+  }, [activeLoanForPay, payDate, todayIST, getLoanDisplayMetrics]);
+
+  // Helper to apply Total Amount Received using Strict Interest-First Waterfall
+  const applyTotalPayAmount = (rawTotalStr: string, dateOverride?: string) => {
+    setPayAmount(rawTotalStr);
+    if (!activeLoanForPay) return;
+    const m = dateOverride ? getLoanDisplayMetrics(activeLoanForPay, dateOverride) : (activePayMetrics || getLoanDisplayMetrics(activeLoanForPay, payDate || todayIST));
+    const n = parseFloat(rawTotalStr) || 0;
+    const unpaidInt = m.unpaidInterestExact;
+    const remPrin = m.remainingPrincipalExact;
+    const intApplied = Math.min(Math.max(0, n), unpaidInt);
+    const prinApplied = Math.min(Math.max(0, n - intApplied), remPrin);
+    setPayInterestPortion((Math.round(intApplied * 100) / 100).toString());
+    setPayPrincipalPortion((Math.round(prinApplied * 100) / 100).toString());
   };
 
   // Handle Payment Submit
@@ -555,8 +642,14 @@ function FinanceDashboardContent() {
       return;
     }
 
-    if (Math.abs(numInterest + numPrincipal - numTotal) > 0.01) {
+    if (Math.abs(numInterest + numPrincipal - numTotal) > 0.02) {
       alert(`Split mismatch: Interest (₹${numInterest}) + Principal (₹${numPrincipal}) must equal Total Received (₹${numTotal}).`);
+      return;
+    }
+
+    const unpaidInt = activePayMetrics?.unpaidInterestExact ?? 0;
+    if (numPrincipal > 0 && numInterest < unpaidInt - 0.01) {
+      alert(`Every penny of unpaid interest (₹${unpaidInt.toLocaleString("en-IN")}) must be recovered first before deducting from principal.`);
       return;
     }
 
@@ -583,7 +676,9 @@ function FinanceDashboardContent() {
         throw new Error(data.error || "Failed to record payment");
       }
 
-      showToast(`Payment of ₹${numTotal.toLocaleString("en-IN")} recorded successfully ✅`);
+      showToast(
+        `Payment ₹${numTotal.toLocaleString("en-IN")} saved (व्याज ₹${numInterest.toLocaleString("en-IN")} + मुद्दल ₹${numPrincipal.toLocaleString("en-IN")}) ✅`
+      );
       setIsPayOpen(false);
       await fetchData();
       window.dispatchEvent(new CustomEvent("sj-refresh-data"));
@@ -924,10 +1019,9 @@ function FinanceDashboardContent() {
                     const id = l.customerId?._id || l.customerId?.id || l.customerId;
                     return id?.toString() === custId;
                   });
-                  const totalLoanAmt = cLoans.reduce(
-                    (sum, l) => sum + (l.currentOutstandingPrincipalRupees || l.originalPrincipalRupees || 0),
-                    0
-                  );
+                  const totalLoanAmt = cLoans
+                    .filter((l) => l.status !== "closed")
+                    .reduce((sum, l) => sum + getLoanDisplayMetrics(l).remainingBalance, 0);
                   const hasGold = cLoans.some((l) =>
                     l.pledgedItems?.some((p) => p.metalType === "gold")
                   );
@@ -1077,21 +1171,21 @@ function FinanceDashboardContent() {
                     <span className="font-mono text-sm font-bold text-white">{maskCount(filteredCategoryLoans.length, " items")}</span>
                   </div>
                   <div className="rounded-xl bg-black/40 border border-white/[0.06] p-2.5">
-                    <span className="text-[10px] uppercase font-bold text-amber-300 block">Total Principal (मुद्दल)</span>
+                    <span className="text-[10px] uppercase font-bold text-amber-300 block">Remaining Principal (शिल्लक मुद्दल)</span>
                     <span className="font-mono text-sm font-bold text-amber-300">
-                      {maskINR(filteredCategoryLoans.reduce((sum: number, l: any) => sum + (l.currentOutstandingPrincipalRupees || l.originalPrincipalRupees || 0), 0))}
+                      {maskINR(filteredCategoryLoans.reduce((sum: number, l: any) => sum + getLoanDisplayMetrics(l).remainingPrincipal, 0))}
                     </span>
                   </div>
                   <div className="rounded-xl bg-black/40 border border-white/[0.06] p-2.5">
-                    <span className="text-[10px] uppercase font-bold text-rose-300 block">Accrued Interest (व्याज)</span>
+                    <span className="text-[10px] uppercase font-bold text-rose-300 block">Unpaid Interest (शिल्लक व्याज)</span>
                     <span className="font-mono text-sm font-bold text-rose-300">
-                      {maskINR(filteredCategoryLoans.reduce((sum: number, l: any) => sum + (l.accruedInterestRupees || 0), 0))}
+                      {maskINR(filteredCategoryLoans.reduce((sum: number, l: any) => sum + getLoanDisplayMetrics(l).unpaidInterest, 0))}
                     </span>
                   </div>
                   <div className="rounded-xl bg-black/40 border border-white/[0.06] p-2.5">
                     <span className="text-[10px] uppercase font-bold text-emerald-400 block">Total Dues (एकूण बाकी)</span>
                     <span className="font-mono text-sm font-bold text-emerald-400">
-                      {maskINR(filteredCategoryLoans.reduce((sum: number, l: any) => sum + (l.totalDueRupees || (l.currentOutstandingPrincipalRupees || l.originalPrincipalRupees || 0)), 0))}
+                      {maskINR(filteredCategoryLoans.reduce((sum: number, l: any) => sum + getLoanDisplayMetrics(l).remainingBalance, 0))}
                     </span>
                   </div>
                 </div>
@@ -1143,22 +1237,10 @@ function FinanceDashboardContent() {
                         </tr>
                       ) : (
                         filteredCategoryLoans.map((loan: any) => {
-                          const principal = loan.currentOutstandingPrincipalRupees ?? loan.originalPrincipalRupees;
-                          let interest = Math.round(loan.accruedInterestRupees || 0);
-                          let total = Math.round(loan.totalDueRupees || principal + interest);
-                          if (loan.status !== "closed" && principal > 0) {
-                            try {
-                              const calc = calculateMortgageInterest({
-                                mortgageDate: loan.mortgageDate,
-                                principalRupees: principal,
-                                asOfDate: todayIST,
-                                monthlyRate: loan.monthlyRate || 2,
-                                interestMode: loan.interestMode || "yearly_compound",
-                              });
-                              interest = Math.round(calc.interestRupees);
-                              total = Math.round(calc.totalDueRupees);
-                            } catch {}
-                          }
+                          const metrics = getLoanDisplayMetrics(loan);
+                          const principal = metrics.remainingPrincipal;
+                          const interest = metrics.unpaidInterest;
+                          const total = metrics.remainingBalance;
 
                           const primaryItem = loan.pledgedItems?.[0];
                           const isOverdue = isLoanOverdue(loan);
@@ -1267,24 +1349,18 @@ function FinanceDashboardContent() {
                               {/* Actions */}
                               <td className="px-3.5 py-3 text-center">
                                 <div className="flex items-center justify-center gap-1.5 flex-wrap">
-                                  {/* Direct Jama Kara button -> opens Khatabook Ledger */}
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const c = loan.customerId || selectedCustomer;
-                                      if (c) {
-                                        openHistoryModal({
-                                          ...c,
-                                          saleId: loan.id || loan._id,
-                                        });
-                                      }
-                                    }}
-                                    className="rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-2.5 py-1 text-[11px] transition shadow-xs flex items-center gap-1"
-                                    title="Open Customer Khatabook Ledger (जमा करा / You Got)"
-                                  >
-                                    <span>💵</span>
-                                    <span>जमा करा</span>
-                                  </button>
+                                  {/* Direct Jama Kara button -> opens Interest-First Payment Modal */}
+                                  {loan.status !== "closed" && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openPayModal(loan)}
+                                      className="rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-2.5 py-1 text-[11px] transition shadow-xs flex items-center gap-1"
+                                      title="Collect Loan Payment (Interest First, then Principal)"
+                                    >
+                                      <span>💵</span>
+                                      <span>जमा करा</span>
+                                    </button>
+                                  )}
 
                                   {/* Specific Object Statement / History */}
                                   <button
@@ -1670,33 +1746,12 @@ function FinanceDashboardContent() {
                         </tr>
                       ) : (
                         displayCustomerLoans.map((loan) => {
-                          const principal = loan.currentOutstandingPrincipalRupees ?? loan.originalPrincipalRupees;
-                          let interest = Math.round(loan.accruedInterestRupees || 0);
-                          let total = Math.round(loan.totalDueRupees || principal + interest);
-                          let elapsedDesc = "";
-
-                          // Dynamic calculation per Siddheshwar Mortgage Calculator concept
-                          if (loan.status !== "closed" && principal > 0) {
-                            try {
-                              const calc = calculateMortgageInterest({
-                                mortgageDate: loan.mortgageDate,
-                                principalRupees: principal,
-                                asOfDate: todayIST,
-                                monthlyRate: loan.monthlyRate || 2,
-                                interestMode: loan.interestMode || "yearly_compound",
-                              });
-                              interest = Math.round(calc.interestRupees);
-                              total = Math.round(calc.totalDueRupees);
-                              elapsedDesc = calc.elapsedDescription;
-                            } catch {
-                              // fallback
-                            }
-                          }
-
-                          const paid = Math.round(
-                            (loan.totalInterestPaidRupees || 0) + (loan.totalPrincipalPaidRupees || 0)
-                          );
-                          const remainingBalance = loan.status === "closed" ? 0 : total;
+                          const metrics = getLoanDisplayMetrics(loan);
+                          const interest = metrics.totalInterestAccrued;
+                          const total = metrics.totalBill;
+                          const paid = metrics.paid;
+                          const remainingBalance = metrics.remainingBalance;
+                          const elapsedDesc = metrics.elapsedDesc;
                           const primaryItem = loan.pledgedItems?.[0];
                           const isOverdue = isLoanOverdue(loan);
                           const isDueSoon = isLoanDueIn3Days(loan);
@@ -1758,8 +1813,13 @@ function FinanceDashboardContent() {
                                   {maskINR(interest)}
                                 </span>
                                 {elapsedDesc && (
-                                  <span className="text-[9px] font-mono text-neutral-400 block truncate max-w-[120px] ml-auto" title={elapsedDesc}>
+                                  <span className="text-[9px] font-mono text-neutral-400 block truncate max-w-[130px] ml-auto" title={elapsedDesc}>
                                     {elapsedDesc}
+                                  </span>
+                                )}
+                                {loan.status !== "closed" && metrics.interestPaid > 0 && (
+                                  <span className="text-[9px] font-mono text-emerald-400 block">
+                                    Paid {maskINR(metrics.interestPaid)} • Due {maskINR(metrics.unpaidInterest)}
                                   </span>
                                 )}
                               </td>
@@ -1790,20 +1850,12 @@ function FinanceDashboardContent() {
                               {/* कृती (Actions) */}
                               <td className="px-3.5 py-3 text-center">
                                 <div className="flex items-center justify-center gap-1.5">
-                                  {/* Receive Payment */}
+                                  {/* Receive Payment -> Direct Interest-First Waterfall Payment Modal */}
                                   {loan.status !== "closed" && (
                                     <button
-                                      onClick={() => {
-                                        const c = loan.customerId || selectedCustomer;
-                                        if (c) {
-                                          openHistoryModal({
-                                            ...c,
-                                            saleId: loan.id || loan._id,
-                                          });
-                                        }
-                                      }}
+                                      onClick={() => openPayModal(loan)}
                                       className="btn-3d rounded-lg bg-emerald-600 px-2 py-1 text-[11px] font-bold text-white shadow-sm hover:bg-emerald-500 transition"
-                                      title="Open Customer Khatabook Ledger (जमा करा / You Got)"
+                                      title="Collect Payment (Recover Every Penny of Interest First, then Principal)"
                                     >
                                       जमा करा
                                     </button>
@@ -1879,24 +1931,24 @@ function FinanceDashboardContent() {
               </button>
             </div>
 
-            {/* Object financial snapshot */}
+            {/* Object financial snapshot (Live as of selected Payment Date) */}
             <div className="grid grid-cols-3 gap-2 p-2.5 rounded-xl border border-white/10 bg-black/40 text-center font-mono">
               <div>
                 <span className="text-[10px] text-neutral-400 uppercase block font-bold">शिल्लक मुद्दल</span>
                 <span className="text-xs font-bold text-amber-300">
-                  ₹{Math.round(activeLoanForPay.currentOutstandingPrincipalRupees ?? activeLoanForPay.originalPrincipalRupees).toLocaleString("en-IN")}
+                  ₹{Math.round(activePayMetrics?.remainingPrincipalExact ?? activeLoanForPay.currentOutstandingPrincipalRupees ?? activeLoanForPay.originalPrincipalRupees).toLocaleString("en-IN")}
                 </span>
               </div>
               <div>
                 <span className="text-[10px] text-neutral-400 uppercase block font-bold">शिल्लक व्याज</span>
                 <span className="text-xs font-bold text-rose-300">
-                  ₹{Math.round(activeLoanForPay.accruedInterestRupees || 0).toLocaleString("en-IN")}
+                  ₹{Math.round(activePayMetrics?.unpaidInterestExact ?? activeLoanForPay.accruedInterestRupees ?? 0).toLocaleString("en-IN")}
                 </span>
               </div>
               <div>
                 <span className="text-[10px] text-neutral-400 uppercase block font-bold">एकूण बाकी</span>
                 <span className="text-xs font-bold text-emerald-400">
-                  ₹{Math.round(activeLoanForPay.totalDueRupees || 0).toLocaleString("en-IN")}
+                  ₹{Math.round(activePayMetrics?.totalDueExact ?? activeLoanForPay.totalDueRupees ?? 0).toLocaleString("en-IN")}
                 </span>
               </div>
             </div>
@@ -1909,34 +1961,48 @@ function FinanceDashboardContent() {
                     Total Amount Received (₹) *
                   </label>
                   <span className="text-[10px] text-neutral-400 font-mono">
-                    Accrued Interest: ₹{Math.round(activeLoanForPay.accruedInterestRupees || 0)}
+                    Unpaid Interest: ₹{Math.round(activePayMetrics?.unpaidInterestExact ?? 0).toLocaleString("en-IN")}
                   </span>
                 </div>
                 <input
                   type="number"
-                  step="1"
+                  step="any"
                   min="1"
                   required
-                  placeholder="e.g. 3000"
+                  placeholder="e.g. 5000"
                   value={payAmount}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setPayAmount(val);
-                    const n = parseFloat(val) || 0;
-                    const accrued = Math.round(activeLoanForPay.accruedInterestRupees || 0);
-                    const currentPrincipal =
-                      activeLoanForPay.currentOutstandingPrincipalRupees ?? activeLoanForPay.originalPrincipalRupees ?? 0;
-                    if (n <= accrued) {
-                      setPayInterestPortion(n.toString());
-                      setPayPrincipalPortion("0");
-                    } else {
-                      setPayInterestPortion(accrued.toString());
-                      setPayPrincipalPortion(Math.min(n - accrued, currentPrincipal).toString());
-                    }
-                  }}
+                  onChange={(e) => applyTotalPayAmount(e.target.value)}
                   className="w-full rounded-xl border border-emerald-500/40 bg-black/60 px-4 py-2.5 text-base font-mono font-bold text-emerald-300 focus:border-emerald-400 focus:outline-none"
                   autoFocus
                 />
+                {activePayMetrics && activePayMetrics.totalDueExact > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                    <span className="text-[10px] text-neutral-400 uppercase font-bold">Quick:</span>
+                    {activePayMetrics.unpaidInterestExact > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => applyTotalPayAmount(String(activePayMetrics.unpaidInterestExact))}
+                        className="rounded-lg bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold text-rose-300 hover:bg-rose-500/25 border border-rose-500/30 transition"
+                      >
+                        Interest Only (₹{activePayMetrics.unpaidInterestExact.toLocaleString("en-IN")})
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => applyTotalPayAmount(String(Math.round(activePayMetrics.totalDueExact * 0.5)))}
+                      className="rounded-lg bg-white/5 px-2 py-0.5 text-[10px] font-semibold text-neutral-300 hover:text-emerald-300 hover:bg-emerald-500/15 border border-white/10 transition"
+                    >
+                      50% Due
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyTotalPayAmount(String(activePayMetrics.totalDueExact))}
+                      className="rounded-lg bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-500/25 border border-emerald-500/30 transition"
+                    >
+                      Full Close (₹{activePayMetrics.totalDueExact.toLocaleString("en-IN")})
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Priority explanation badge */}
@@ -1946,7 +2012,7 @@ function FinanceDashboardContent() {
                 <span>उरलेली रक्कम मुद्दल (₹{payPrincipalPortion || 0})</span>
               </div>
 
-              {/* Allocation Split (Interest vs Principal) */}
+              {/* Allocation Split (Interest First -> Principal) */}
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
                   <label className="block text-[10px] font-bold uppercase text-rose-300 mb-1">
@@ -1954,10 +2020,19 @@ function FinanceDashboardContent() {
                   </label>
                   <input
                     type="number"
-                    step="1"
+                    step="any"
                     min="0"
                     value={payInterestPortion}
-                    onChange={(e) => setPayInterestPortion(e.target.value)}
+                    onChange={(e) => {
+                      const rawInt = e.target.value;
+                      const m = activePayMetrics;
+                      const maxInt = m?.unpaidInterestExact ?? 0;
+                      const parsedInt = Math.max(0, Math.min(parseFloat(rawInt) || 0, maxInt));
+                      setPayInterestPortion(rawInt);
+                      const curPrin = parsedInt < maxInt ? 0 : (parseFloat(payPrincipalPortion) || 0);
+                      if (parsedInt < maxInt) setPayPrincipalPortion("0");
+                      setPayAmount((Math.round((parsedInt + curPrin) * 100) / 100).toString());
+                    }}
                     className="w-full rounded-xl border border-rose-500/30 bg-black/60 px-3 py-1.5 text-xs font-mono text-white focus:border-rose-400 focus:outline-none"
                   />
                 </div>
@@ -1967,10 +2042,21 @@ function FinanceDashboardContent() {
                   </label>
                   <input
                     type="number"
-                    step="1"
+                    step="any"
                     min="0"
                     value={payPrincipalPortion}
-                    onChange={(e) => setPayPrincipalPortion(e.target.value)}
+                    onChange={(e) => {
+                      const rawPrin = e.target.value;
+                      const m = activePayMetrics;
+                      const maxInt = m?.unpaidInterestExact ?? 0;
+                      const maxPrin = m?.remainingPrincipalExact ?? 0;
+                      const parsedPrin = Math.max(0, Math.min(parseFloat(rawPrin) || 0, maxPrin));
+                      setPayPrincipalPortion(rawPrin);
+                      // Enforces every penny of unpaid interest FIRST whenever principal > 0
+                      const requiredInt = parsedPrin > 0 ? maxInt : (parseFloat(payInterestPortion) || 0);
+                      setPayInterestPortion((Math.round(requiredInt * 100) / 100).toString());
+                      setPayAmount((Math.round((requiredInt + parsedPrin) * 100) / 100).toString());
+                    }}
                     className="w-full rounded-xl border border-amber-500/30 bg-black/60 px-3 py-1.5 text-xs font-mono text-white focus:border-amber-400 focus:outline-none"
                   />
                 </div>
@@ -2022,7 +2108,13 @@ function FinanceDashboardContent() {
                 <input
                   type="date"
                   value={payDate}
-                  onChange={(e) => setPayDate(e.target.value)}
+                  onChange={(e) => {
+                    const newDate = e.target.value;
+                    setPayDate(newDate);
+                    if (newDate && payAmount) {
+                      applyTotalPayAmount(payAmount, newDate);
+                    }
+                  }}
                   className="w-full rounded-xl border border-white/10 bg-black/60 px-3 py-1.5 text-xs text-white focus:border-luxury-gold focus:outline-none"
                 />
               </div>

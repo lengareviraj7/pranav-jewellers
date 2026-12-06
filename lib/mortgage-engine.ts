@@ -265,3 +265,373 @@ export function calculateMortgageInterest(input: MortgageInput): MortgageResult 
     ruleVersion,
   };
 }
+
+export interface LoanPaymentEvent {
+  paymentDate: string; // YYYY-MM-DD
+  totalAmountPaise: number;
+  principalAppliedPaise?: number;
+  interestAppliedPaise?: number;
+  receiptNumber?: string;
+  createdAt?: string | Date;
+}
+
+export interface LoanLedgerInput {
+  mortgageDate: string;
+  originalPrincipalRupees: number;
+  asOfDate?: string;
+  monthlyRate?: number;
+  interestMode?: "yearly_compound" | "simple";
+  payments?: LoanPaymentEvent[];
+}
+
+export interface ReplayedPaymentAllocation {
+  receiptNumber?: string;
+  paymentDate: string;
+  totalAmountPaise: number;
+  interestAppliedPaise: number;
+  principalAppliedPaise: number;
+  previousOutstandingPrincipalPaise: number;
+  newOutstandingPrincipalPaise: number;
+  unpaidInterestBeforePaise: number;
+  unpaidInterestAfterPaise: number;
+}
+
+export interface LoanLedgerResult {
+  mortgageDate: string;
+  asOfDate: string;
+  monthlyRate: number;
+  interestMode: "yearly_compound" | "simple";
+  completedMonths: number;
+  remainderDays: number;
+  chargeableMonths: number;
+  elapsedDescription: string;
+
+  originalPrincipalPaise: number;
+  originalPrincipalRupees: number;
+
+  /** Total cumulative interest accrued from mortgageDate up to asOfDate */
+  totalAccruedInterestPaise: number;
+  totalAccruedInterestRupees: number;
+
+  /** originalPrincipal + totalAccruedInterest (Full Bill / TOTAL column) */
+  totalBillPaise: number;
+  totalBillRupees: number;
+
+  /** Total collected so far up to asOfDate */
+  totalInterestPaidPaise: number;
+  totalInterestPaidRupees: number;
+  totalPrincipalPaidPaise: number;
+  totalPrincipalPaidRupees: number;
+  totalPaidPaise: number;
+  totalPaidRupees: number;
+
+  /** Remaining unpaid interest & remaining initial principal (मुद्दल) */
+  unpaidInterestPaise: number;
+  unpaidInterestRupees: number;
+  outstandingPrincipalPaise: number;
+  outstandingPrincipalRupees: number;
+
+  /** Remaining Net Balance Due = outstandingPrincipal + unpaidInterest (= totalBill - totalPaid) */
+  totalDuePaise: number;
+  totalDueRupees: number;
+
+  yearlyBreakdown: YearlyBreakdownItem[];
+  replayedPayments: ReplayedPaymentAllocation[];
+}
+
+function getElapsedFromDates(mStart: ParsedDate, mEnd: ParsedDate) {
+  const diffDays = daysBetween(mEnd, mStart);
+  if (diffDays <= 0) {
+    return {
+      diffDays,
+      completedMonths: 0,
+      remainderDays: 0,
+      chargeableMonths: 0,
+      elapsedDescription: diffDays === 0 ? "0 days (same day)" : "0 days",
+    };
+  }
+
+  let u = 0;
+  while (daysBetween(mEnd, addMonthsClamped(mStart, u + 1)) >= 0) {
+    u++;
+  }
+  const h = daysBetween(mEnd, addMonthsClamped(mStart, u));
+
+  let chargeableMonths: number;
+  if (u === 0) {
+    chargeableMonths = 1; // Minimum 1 month rule for any positive duration < 1 month
+  } else if (h <= 5) {
+    chargeableMonths = u;
+  } else if (h <= 15) {
+    chargeableMonths = u + 0.5;
+  } else {
+    chargeableMonths = u + 1;
+  }
+
+  let elapsedDescription: string;
+  if (u === 0) {
+    elapsedDescription = `${h} ${h === 1 ? "day" : "days"}`;
+  } else if (h === 0) {
+    elapsedDescription = `${u} ${u === 1 ? "month" : "months"}`;
+  } else {
+    elapsedDescription = `${u} ${u === 1 ? "month" : "months"}, ${h} ${h === 1 ? "day" : "days"}`;
+  }
+
+  return {
+    diffDays,
+    completedMonths: u,
+    remainderDays: h,
+    chargeableMonths,
+    elapsedDescription,
+  };
+}
+
+/**
+ * Chronological Gold Finance Ledger & Strict Interest-First Waterfall Engine.
+ *
+ * Rules guaranteed identically everywhere (Khata table, Payment modal, APIs, Cash Book, Dashboard):
+ * 1. Accrues interest per Siddheshwar Mortgage Calculator month tiers (<1mo = 1mo, 0-5d = +0, 6-15d = +0.5, 16+d = +1)
+ *    from mortgageDate, starting on originalPrincipal (initial मुद्दल).
+ * 2. In `yearly_compound` mode, every 12 months capitalizes any remaining unpaid interest onto the active base
+ *    (matching siddheshwar-jewelers-mortgage.vercel.app identically when unpaid).
+ * 3. Every payment ALWAYS recovers 100% of unpaid interest FIRST (oldest capitalized year interest -> current year interest)
+ *    before a single paisa is deducted from initial principal (मुद्दल).
+ * 4. Historical interest already earned prior to a partial principal payment is NEVER erased or reduced retroactively.
+ */
+export function calculateLoanLedger(input: LoanLedgerInput): LoanLedgerResult {
+  const mortgageDate = input.mortgageDate;
+  const asOfDate = input.asOfDate || getTodayIST();
+  const monthlyRate = input.monthlyRate ?? 2;
+  const interestMode = input.interestMode ?? "yearly_compound";
+  const originalPrincipalPaise = Math.max(0, Math.round((input.originalPrincipalRupees || 0) * 100));
+
+  const mStart = parseDate(mortgageDate);
+  const mEnd = parseDate(asOfDate);
+  const totalElapsed = getElapsedFromDates(mStart, mEnd);
+  const targetTotalMonths = Math.max(0, totalElapsed.chargeableMonths);
+
+  // Filter & sort chronological payments up to asOfDate
+  const normalizedPayments = (input.payments || [])
+    .filter((p) => {
+      if (!p || !p.paymentDate || (p.totalAmountPaise || 0) <= 0) return false;
+      try {
+        const pParsed = parseDate(p.paymentDate.slice(0, 10));
+        return daysBetween(mEnd, pParsed) >= 0;
+      } catch {
+        return false;
+      }
+    })
+    .map((p, idx) => ({
+      ...p,
+      cleanDate: p.paymentDate.slice(0, 10),
+      sortTime: p.createdAt ? new Date(p.createdAt).getTime() : idx,
+      origIdx: idx,
+    }))
+    .sort((a, b) => {
+      if (a.cleanDate !== b.cleanDate) return a.cleanDate.localeCompare(b.cleanDate);
+      if (a.sortTime !== b.sortTime) return a.sortTime - b.sortTime;
+      return a.origIdx - b.origIdx;
+    });
+
+  let currentPrincipalPaise = originalPrincipalPaise;
+  let capitalizedInterestPaise = 0; // Unpaid interest from completed prior 12-mo years
+  let currentYearInterestPaise = 0; // Unpaid interest in current 12-mo cycle
+
+  let totalAccruedInterestPaise = 0;
+  let totalInterestPaidPaise = 0;
+  let totalPrincipalPaidPaise = 0;
+
+  let currentMonthMark = 0;
+  let currentYearIndex = 1; // 1-based year block (Year 1 covers 0..12, Year 2 covers 12..24, ...)
+  let runStartM = 0;
+  let runAccruedPaise = 0;
+
+  const yearInterestMap = new Map<number, { year: number; startPrincipalPaise: number; months: number; interestPaise: number }>();
+  const ensureYearEntry = (yr: number, basePaise: number) => {
+    if (!yearInterestMap.has(yr)) {
+      yearInterestMap.set(yr, {
+        year: yr,
+        startPrincipalPaise: basePaise,
+        months: 0,
+        interestPaise: 0,
+      });
+    }
+    return yearInterestMap.get(yr)!;
+  };
+
+  const activeBasePaise = () =>
+    interestMode === "yearly_compound"
+      ? currentPrincipalPaise + capitalizedInterestPaise
+      : currentPrincipalPaise;
+
+  const accrueUpToMonth = (destMonth: number) => {
+    const dest = Math.round(destMonth * 2) / 2;
+    while (dest > currentMonthMark) {
+      if (interestMode === "yearly_compound") {
+        const nextBoundary = currentYearIndex * 12;
+        const stepDest = Math.min(dest, nextBoundary);
+        const stepDelta = Math.round((stepDest - currentMonthMark) * 2) / 2;
+
+        if (stepDelta > 0) {
+          const base = activeBasePaise();
+          const yrEntry = ensureYearEntry(currentYearIndex, base);
+          let newInt = 0;
+          if (base > 0 && monthlyRate > 0) {
+            const elapsedRun = Math.round((stepDest - runStartM) * 2) / 2;
+            const cumForRun = Math.round((base * monthlyRate * elapsedRun) / 100);
+            newInt = Math.max(0, cumForRun - runAccruedPaise);
+            runAccruedPaise = cumForRun;
+          }
+          currentYearInterestPaise += newInt;
+          totalAccruedInterestPaise += newInt;
+          yrEntry.months = Math.round((yrEntry.months + stepDelta) * 2) / 2;
+          yrEntry.interestPaise += newInt;
+          currentMonthMark = stepDest;
+        }
+
+        // If we hit a 12-month boundary and still have further to go (or exactly hit it when advancing past Year block),
+        // capitalize unpaid interest from this year only when stepping INTO the next year block (dest > nextBoundary).
+        if (currentMonthMark === nextBoundary && dest > nextBoundary) {
+          capitalizedInterestPaise += currentYearInterestPaise;
+          currentYearInterestPaise = 0;
+          currentYearIndex++;
+          runStartM = currentMonthMark;
+          runAccruedPaise = 0;
+        }
+      } else {
+        // simple mode: never compounds at 12-month boundaries
+        const stepDelta = Math.round((dest - currentMonthMark) * 2) / 2;
+        if (stepDelta > 0) {
+          const base = currentPrincipalPaise;
+          const yrEntry = ensureYearEntry(1, originalPrincipalPaise);
+          let newInt = 0;
+          if (base > 0 && monthlyRate > 0) {
+            const elapsedRun = Math.round((dest - runStartM) * 2) / 2;
+            const cumForRun = Math.round((base * monthlyRate * elapsedRun) / 100);
+            newInt = Math.max(0, cumForRun - runAccruedPaise);
+            runAccruedPaise = cumForRun;
+          }
+          currentYearInterestPaise += newInt;
+          totalAccruedInterestPaise += newInt;
+          yrEntry.months = Math.round((yrEntry.months + stepDelta) * 2) / 2;
+          yrEntry.interestPaise += newInt;
+          currentMonthMark = dest;
+        }
+      }
+    }
+  };
+
+  const replayedPayments: ReplayedPaymentAllocation[] = [];
+
+  for (const pay of normalizedPayments) {
+    const payParsed = parseDate(pay.cleanDate);
+    const elapsedAtPay = getElapsedFromDates(mStart, payParsed);
+    const payMonthMark = Math.min(targetTotalMonths, Math.max(currentMonthMark, elapsedAtPay.chargeableMonths));
+
+    accrueUpToMonth(payMonthMark);
+
+    const prevPrincipal = currentPrincipalPaise;
+    const unpaidBefore = capitalizedInterestPaise + currentYearInterestPaise;
+
+    // STRICT INTEREST-FIRST WATERFALL:
+    // Every penny of unpaid interest (prior capitalized interest first, then current year interest)
+    // is recovered BEFORE deducting from initial principal.
+    let remainingPay = Math.max(0, Math.round(pay.totalAmountPaise));
+
+    const capPaid = Math.min(remainingPay, capitalizedInterestPaise);
+    capitalizedInterestPaise -= capPaid;
+    remainingPay -= capPaid;
+
+    const curIntPaid = Math.min(remainingPay, currentYearInterestPaise);
+    currentYearInterestPaise -= curIntPaid;
+    remainingPay -= curIntPaid;
+
+    const interestApplied = capPaid + curIntPaid;
+    const principalApplied = Math.min(remainingPay, currentPrincipalPaise);
+    currentPrincipalPaise -= principalApplied;
+
+    totalInterestPaidPaise += interestApplied;
+    totalPrincipalPaidPaise += principalApplied;
+
+    // Whenever active interest-bearing base changes (capitalized interest or principal dropped),
+    // start a fresh rounding segment at currentMonthMark so past interest stays locked in.
+    if (capPaid > 0 || principalApplied > 0) {
+      runStartM = currentMonthMark;
+      runAccruedPaise = 0;
+    }
+
+    replayedPayments.push({
+      receiptNumber: pay.receiptNumber,
+      paymentDate: pay.cleanDate,
+      totalAmountPaise: pay.totalAmountPaise,
+      interestAppliedPaise: interestApplied,
+      principalAppliedPaise: principalApplied,
+      previousOutstandingPrincipalPaise: prevPrincipal,
+      newOutstandingPrincipalPaise: currentPrincipalPaise,
+      unpaidInterestBeforePaise: unpaidBefore,
+      unpaidInterestAfterPaise: capitalizedInterestPaise + currentYearInterestPaise,
+    });
+  }
+
+  // Finally accrue from last payment event up to asOfDate
+  accrueUpToMonth(targetTotalMonths);
+
+  const unpaidInterestPaise = capitalizedInterestPaise + currentYearInterestPaise;
+  const totalPaidPaise = totalInterestPaidPaise + totalPrincipalPaidPaise;
+  const totalBillPaise = originalPrincipalPaise + totalAccruedInterestPaise;
+  const totalDuePaise = currentPrincipalPaise + unpaidInterestPaise;
+
+  const yearlyBreakdown: YearlyBreakdownItem[] = Array.from(yearInterestMap.values())
+    .sort((a, b) => a.year - b.year)
+    .map((y) => {
+      const ending = y.startPrincipalPaise + y.interestPaise;
+      return {
+        year: y.year,
+        months: y.months,
+        startingPrincipalPaise: y.startPrincipalPaise,
+        startingPrincipalRupees: y.startPrincipalPaise / 100,
+        interestPaise: y.interestPaise,
+        interestRupees: y.interestPaise / 100,
+        endingAmountPaise: ending,
+        endingAmountRupees: ending / 100,
+      };
+    });
+
+  return {
+    mortgageDate,
+    asOfDate,
+    monthlyRate,
+    interestMode,
+    completedMonths: totalElapsed.completedMonths,
+    remainderDays: totalElapsed.remainderDays,
+    chargeableMonths: totalElapsed.chargeableMonths,
+    elapsedDescription: totalElapsed.elapsedDescription,
+
+    originalPrincipalPaise,
+    originalPrincipalRupees: originalPrincipalPaise / 100,
+
+    totalAccruedInterestPaise,
+    totalAccruedInterestRupees: totalAccruedInterestPaise / 100,
+
+    totalBillPaise,
+    totalBillRupees: totalBillPaise / 100,
+
+    totalInterestPaidPaise,
+    totalInterestPaidRupees: totalInterestPaidPaise / 100,
+    totalPrincipalPaidPaise,
+    totalPrincipalPaidRupees: totalPrincipalPaidPaise / 100,
+    totalPaidPaise,
+    totalPaidRupees: totalPaidPaise / 100,
+
+    unpaidInterestPaise,
+    unpaidInterestRupees: unpaidInterestPaise / 100,
+    outstandingPrincipalPaise: currentPrincipalPaise,
+    outstandingPrincipalRupees: currentPrincipalPaise / 100,
+
+    totalDuePaise,
+    totalDueRupees: totalDuePaise / 100,
+
+    yearlyBreakdown,
+    replayedPayments,
+  };
+}

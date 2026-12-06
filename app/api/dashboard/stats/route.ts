@@ -10,7 +10,7 @@ import InventoryTransaction from "@/models/InventoryTransaction";
 import FinancePayment from "@/models/FinancePayment";
 import SaleRecord from "@/models/SaleRecord";
 import CashTransaction from "@/models/CashTransaction";
-import { calculateMortgageInterest, getTodayIST } from "@/lib/mortgage-engine";
+import { calculateLoanLedger, getTodayIST } from "@/lib/mortgage-engine";
 
 export const dynamic = "force-dynamic";
 
@@ -53,6 +53,18 @@ export async function GET(req: NextRequest) {
       status: { $in: ["active", "partially_paid", "overdue"] },
     }).lean();
 
+    const activeLoanIds = activeLoans.map((l: any) => l._id);
+    const activeLoanPayments = await FinancePayment.find({ loanId: { $in: activeLoanIds } })
+      .sort({ paymentDate: 1, createdAt: 1 })
+      .lean();
+
+    const paymentsByLoan = new Map<string, any[]>();
+    for (const p of activeLoanPayments) {
+      const k = (p as any).loanId.toString();
+      if (!paymentsByLoan.has(k)) paymentsByLoan.set(k, []);
+      paymentsByLoan.get(k)!.push(p);
+    }
+
     const activeClientsCount = await Customer.countDocuments({ isActive: true });
     let totalOriginalPrincipalPaise = 0;
     let totalOutstandingPrincipalPaise = 0;
@@ -60,27 +72,22 @@ export async function GET(req: NextRequest) {
     let overdueCount = 0;
 
     for (const loan of activeLoans) {
-      totalOriginalPrincipalPaise += loan.originalPrincipalPaise || 0;
-      const currentPrincipal = loan.currentOutstandingPrincipalPaise ?? loan.originalPrincipalPaise;
-      totalOutstandingPrincipalPaise += currentPrincipal;
+      const loanPayDocs = paymentsByLoan.get((loan as any)._id.toString()) || [];
+      const ledger = calculateLoanLedger({
+        mortgageDate: loan.mortgageDate,
+        originalPrincipalRupees: (loan.originalPrincipalPaise || 0) / 100,
+        asOfDate: todayIST,
+        monthlyRate: loan.monthlyRate || 2,
+        interestMode: loan.interestMode || "yearly_compound",
+        payments: loanPayDocs,
+      });
 
-      // Calculate accrued interest as of today
-      try {
-        const calc = calculateMortgageInterest({
-          mortgageDate: loan.mortgageDate,
-          principalRupees: currentPrincipal / 100,
-          asOfDate: todayIST,
-          monthlyRate: loan.monthlyRate,
-          interestMode: loan.interestMode,
-        });
-        totalAccruedInterestPaise += calc.interestPaise;
+      totalOriginalPrincipalPaise += ledger.originalPrincipalPaise;
+      totalOutstandingPrincipalPaise += ledger.outstandingPrincipalPaise;
+      totalAccruedInterestPaise += ledger.unpaidInterestPaise;
 
-        if (loan.dueDate && loan.dueDate < todayIST) {
-          overdueCount++;
-        }
-      } catch (err) {
-        // Fallback to loan saved fields if any error
-        totalAccruedInterestPaise += loan.accruedInterestPaise || 0;
+      if (loan.dueDate && loan.dueDate < todayIST) {
+        overdueCount++;
       }
     }
 

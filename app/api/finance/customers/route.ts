@@ -3,8 +3,9 @@ import { authenticateRequest, unauthorizedResponse } from "@/lib/api-auth";
 import connectToDatabase from "@/lib/mongodb";
 import Customer from "@/models/Customer";
 import FinanceLoan from "@/models/FinanceLoan";
+import FinancePayment from "@/models/FinancePayment";
 import AuditLog from "@/models/AuditLog";
-import { calculateMortgageInterest, getTodayIST } from "@/lib/mortgage-engine";
+import { calculateLoanLedger, getTodayIST } from "@/lib/mortgage-engine";
 
 export async function GET(req: NextRequest) {
   const sessionUser = await authenticateRequest(req);
@@ -33,6 +34,18 @@ export async function GET(req: NextRequest) {
       status: { $in: ["active", "partially_paid", "overdue"] },
     }).lean();
 
+    const loanIds = loans.map((l: any) => l._id);
+    const payments = await FinancePayment.find({ loanId: { $in: loanIds } })
+      .sort({ paymentDate: 1, createdAt: 1 })
+      .lean();
+
+    const paymentsByLoan = new Map<string, any[]>();
+    for (const p of payments) {
+      const k = (p as any).loanId.toString();
+      if (!paymentsByLoan.has(k)) paymentsByLoan.set(k, []);
+      paymentsByLoan.get(k)!.push(p);
+    }
+
     const customerSummaryMap = new Map();
     for (const loan of loans) {
       const cId = loan.customerId.toString();
@@ -43,27 +56,19 @@ export async function GET(req: NextRequest) {
         totalDuePaise: 0,
       };
 
+      const loanPayDocs = paymentsByLoan.get((loan as any)._id.toString()) || [];
+      const ledger = calculateLoanLedger({
+        mortgageDate: loan.mortgageDate,
+        originalPrincipalRupees: (loan.originalPrincipalPaise || 0) / 100,
+        asOfDate: todayIST,
+        monthlyRate: loan.monthlyRate || 2,
+        interestMode: loan.interestMode || "yearly_compound",
+        payments: loanPayDocs,
+      });
+
       current.activeLoansCount++;
-      const currentPrincipal = loan.currentOutstandingPrincipalPaise ?? loan.originalPrincipalPaise;
-      current.totalOutstandingPrincipalPaise += currentPrincipal;
-
-      try {
-        const calc = calculateMortgageInterest({
-          mortgageDate: loan.mortgageDate,
-          principalRupees: currentPrincipal / 100,
-          asOfDate: todayIST,
-          monthlyRate: loan.monthlyRate,
-          interestMode: loan.interestMode,
-        });
-        const totalInterestPaidRupees = (loan.totalInterestPaidPaise || 0) / 100;
-        const unpaidInterestRupees = Math.max(0, Math.round(calc.interestRupees - totalInterestPaidRupees));
-        current.totalAccruedInterestPaise += Math.round(unpaidInterestRupees * 100);
-      } catch {
-        const totalInterestPaidRupees = (loan.totalInterestPaidPaise || 0) / 100;
-        const unpaidInterestRupees = Math.max(0, Math.round(((loan.accruedInterestPaise || 0) / 100) - totalInterestPaidRupees));
-        current.totalAccruedInterestPaise += Math.round(unpaidInterestRupees * 100);
-      }
-
+      current.totalOutstandingPrincipalPaise += ledger.outstandingPrincipalPaise;
+      current.totalAccruedInterestPaise += ledger.unpaidInterestPaise;
       current.totalDuePaise = current.totalOutstandingPrincipalPaise + current.totalAccruedInterestPaise;
       customerSummaryMap.set(cId, current);
     }

@@ -6,7 +6,7 @@ import FinancePayment from "@/models/FinancePayment";
 import Customer from "@/models/Customer";
 import AuditLog from "@/models/AuditLog";
 import CashTransaction from "@/models/CashTransaction";
-import { calculateMortgageInterest, getTodayIST } from "@/lib/mortgage-engine";
+import { calculateLoanLedger, getTodayIST } from "@/lib/mortgage-engine";
 
 export async function GET(req: NextRequest) {
   const sessionUser = await authenticateRequest(req);
@@ -23,44 +23,41 @@ export async function GET(req: NextRequest) {
   if (customerId) filter.customerId = customerId;
 
   try {
-    let query = FinanceLoan.find(filter).populate("customerId", "fullName mobileNumber customerId address");
+    const query = FinanceLoan.find(filter).populate("customerId", "fullName mobileNumber customerId address");
     const rawLoans = await query.sort({ createdAt: -1 }).lean();
 
     const loanIds = rawLoans.map((l: any) => l._id);
     const rawPayments = await FinancePayment.find({ loanId: { $in: loanIds } })
-      .sort({ paymentDate: -1, createdAt: -1 })
+      .sort({ paymentDate: 1, createdAt: 1 })
       .lean();
+
+    const paymentsByLoan = new Map<string, any[]>();
+    for (const p of rawPayments) {
+      const k = (p as any).loanId.toString();
+      if (!paymentsByLoan.has(k)) paymentsByLoan.set(k, []);
+      paymentsByLoan.get(k)!.push(p);
+    }
 
     const todayIST = getTodayIST();
 
     const enriched = rawLoans.map((loan: any) => {
-      const currentPrincipal = loan.currentOutstandingPrincipalPaise ?? loan.originalPrincipalPaise;
-      let accruedInterestRupees = 0;
-      let totalDueRupees = currentPrincipal / 100;
-      let calcEngineDetails: any = null;
+      const loanPayDocs = paymentsByLoan.get(loan._id.toString()) || [];
+      const ledger = calculateLoanLedger({
+        mortgageDate: loan.mortgageDate,
+        originalPrincipalRupees: (loan.originalPrincipalPaise || 0) / 100,
+        asOfDate: todayIST,
+        monthlyRate: loan.monthlyRate || 2,
+        interestMode: loan.interestMode || "yearly_compound",
+        payments: loanPayDocs,
+      });
 
-      if (loan.status !== "closed") {
-        try {
-          const calc = calculateMortgageInterest({
-            mortgageDate: loan.mortgageDate,
-            principalRupees: currentPrincipal / 100,
-            asOfDate: todayIST,
-            monthlyRate: loan.monthlyRate,
-            interestMode: loan.interestMode,
-          });
-          const totalInterestPaidRupees = (loan.totalInterestPaidPaise || 0) / 100;
-          accruedInterestRupees = Math.max(0, Math.round(calc.interestRupees - totalInterestPaidRupees));
-          totalDueRupees = (currentPrincipal / 100) + accruedInterestRupees;
-          calcEngineDetails = calc;
-        } catch {
-          const totalInterestPaidRupees = (loan.totalInterestPaidPaise || 0) / 100;
-          accruedInterestRupees = Math.max(0, ((loan.accruedInterestPaise || 0) / 100) - totalInterestPaidRupees);
-          totalDueRupees = (currentPrincipal / 100) + accruedInterestRupees;
-        }
-      }
+      const isClosed = loan.status === "closed";
+      const accruedInterestRupees = isClosed ? 0 : ledger.unpaidInterestRupees;
+      const outstandingPrincipalRupees = isClosed ? 0 : ledger.outstandingPrincipalRupees;
+      const totalDueRupees = isClosed ? 0 : ledger.totalDueRupees;
 
-      const loanPayments = rawPayments
-        .filter((p: any) => p.loanId.toString() === loan._id.toString())
+      const loanPayments = [...loanPayDocs]
+        .reverse()
         .map((p: any) => ({
           ...p,
           id: p._id.toString(),
@@ -74,13 +71,18 @@ export async function GET(req: NextRequest) {
       return {
         ...loan,
         id: loan._id.toString(),
-        originalPrincipalRupees: (loan.originalPrincipalPaise || 0) / 100,
-        currentOutstandingPrincipalRupees: currentPrincipal / 100,
+        originalPrincipalRupees: ledger.originalPrincipalRupees,
+        currentOutstandingPrincipalRupees: outstandingPrincipalRupees,
+        totalAccruedInterestRupees: ledger.totalAccruedInterestRupees,
+        totalBillRupees: ledger.totalBillRupees,
         accruedInterestRupees,
         totalDueRupees,
-        totalInterestPaidRupees: (loan.totalInterestPaidPaise || 0) / 100,
-        totalPrincipalPaidRupees: (loan.totalPrincipalPaidPaise || 0) / 100,
-        calcEngineDetails,
+        totalInterestPaidRupees: ledger.totalInterestPaidRupees,
+        totalPrincipalPaidRupees: ledger.totalPrincipalPaidRupees,
+        totalPaidRupees: ledger.totalPaidRupees,
+        elapsedDescription: ledger.elapsedDescription,
+        chargeableMonths: ledger.chargeableMonths,
+        calcEngineDetails: ledger,
         paymentHistory: loanPayments,
       };
     });

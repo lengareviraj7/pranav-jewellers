@@ -3,9 +3,9 @@ import { authenticateRequest, unauthorizedResponse } from "@/lib/api-auth";
 import connectToDatabase from "@/lib/mongodb";
 import FinanceLoan from "@/models/FinanceLoan";
 import FinancePayment from "@/models/FinancePayment";
-import Customer from "@/models/Customer";
+import CashTransaction from "@/models/CashTransaction";
 import AuditLog from "@/models/AuditLog";
-import { getTodayIST, calculateMortgageInterest } from "@/lib/mortgage-engine";
+import { getTodayIST, calculateLoanLedger } from "@/lib/mortgage-engine";
 
 export async function POST(req: NextRequest) {
   const sessionUser = await authenticateRequest(req);
@@ -18,8 +18,8 @@ export async function POST(req: NextRequest) {
       loanId,
       paymentDate = getTodayIST(),
       totalAmountRupees,
-      principalAppliedRupees = 0,
-      interestAppliedRupees = 0,
+      principalAppliedRupees,
+      interestAppliedRupees,
       paymentMethod = "cash",
       referenceTransactionId,
       notes,
@@ -46,115 +46,125 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: "Total payment amount must be greater than ₹0" }, { status: 400 });
     }
 
-    const currentPrincipalPaise = loan.currentOutstandingPrincipalPaise ?? loan.originalPrincipalPaise;
-    const currentPrincipalRupees = currentPrincipalPaise / 100;
-    const totalInterestPaidRupees = (loan.totalInterestPaidPaise || 0) / 100;
+    const cleanPayDate = (paymentDate || getTodayIST()).trim().slice(0, 10);
+    const existingPayments = await FinancePayment.find({ loanId: loan._id })
+      .sort({ paymentDate: 1, createdAt: 1 })
+      .lean();
 
-    // Calculate accrued interest as of paymentDate using Mortgage Engine
-    let totalAccruedInterestRupees = 0;
-    try {
-      const calc = calculateMortgageInterest({
-        mortgageDate: loan.mortgageDate,
-        principalRupees: currentPrincipalRupees,
-        asOfDate: paymentDate || getTodayIST(),
-        monthlyRate: loan.monthlyRate || 2,
-        interestMode: loan.interestMode || "yearly_compound",
-      });
-      totalAccruedInterestRupees = calc.interestRupees;
-    } catch {
-      totalAccruedInterestRupees = (loan.accruedInterestPaise || 0) / 100;
+    const ledgerBefore = calculateLoanLedger({
+      mortgageDate: loan.mortgageDate,
+      originalPrincipalRupees: (loan.originalPrincipalPaise || 0) / 100,
+      asOfDate: cleanPayDate,
+      monthlyRate: loan.monthlyRate || 2,
+      interestMode: loan.interestMode || "yearly_compound",
+      payments: existingPayments as any[],
+    });
+
+    const totalPaise = Math.round(numTotal * 100);
+    const unpaidInterestPaise = ledgerBefore.unpaidInterestPaise;
+    const currentPrincipalPaise = ledgerBefore.outstandingPrincipalPaise;
+    const maxPayablePaise = ledgerBefore.totalDuePaise;
+
+    if (totalPaise > maxPayablePaise + 1) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Total payment (₹${numTotal.toLocaleString("en-IN")}) cannot exceed current total due of ₹${(maxPayablePaise / 100).toLocaleString("en-IN")} as of ${cleanPayDate}.`,
+        },
+        { status: 400 }
+      );
     }
 
-    const unpaidInterestRupees = Math.max(0, totalAccruedInterestRupees - totalInterestPaidRupees);
+    // STRICT RULE: Recover EVERY PENNY of unpaid interest FIRST, then recover initial principal (मुद्दल)
+    const interestPaise = Math.min(totalPaise, unpaidInterestPaise);
+    const principalPaise = Math.min(totalPaise - interestPaise, currentPrincipalPaise);
 
-    // RULE: Return amount first deducts interest (व्याज), then remaining deducts mudal (मुद्दल)
-    let autoInterestRupees = 0;
-    let autoPrincipalRupees = 0;
-
-    if (numTotal <= unpaidInterestRupees) {
-      autoInterestRupees = numTotal;
-      autoPrincipalRupees = 0;
-    } else {
-      autoInterestRupees = unpaidInterestRupees;
-      autoPrincipalRupees = Math.min(numTotal - unpaidInterestRupees, currentPrincipalRupees);
-    }
-
-    // Determine final split: use client provided values if explicitly supplied, else use auto rule
+    // If caller sent explicit split, validate it obeys Interest-First waterfall and matches total
     const hasExplicitSplit =
       principalAppliedRupees !== undefined &&
       interestAppliedRupees !== undefined &&
       (Number(principalAppliedRupees) > 0 || Number(interestAppliedRupees) > 0);
 
-    const numPrincipal = hasExplicitSplit ? Number(principalAppliedRupees) : autoPrincipalRupees;
-    const numInterest = hasExplicitSplit ? Number(interestAppliedRupees) : autoInterestRupees;
+    if (hasExplicitSplit) {
+      const clientIntPaise = Math.round((Number(interestAppliedRupees) || 0) * 100);
+      const clientPrinPaise = Math.round((Number(principalAppliedRupees) || 0) * 100);
 
-    if (isNaN(numPrincipal) || numPrincipal < 0) {
-      return NextResponse.json({ success: false, error: "Principal applied cannot be negative" }, { status: 400 });
-    }
-    if (isNaN(numInterest) || numInterest < 0) {
-      return NextResponse.json({ success: false, error: "Interest applied cannot be negative" }, { status: 400 });
-    }
-
-    const totalPaise = Math.round(numTotal * 100);
-    const principalPaise = Math.round(numPrincipal * 100);
-    const interestPaise = Math.round(numInterest * 100);
-
-    if (Math.abs(principalPaise + interestPaise - totalPaise) > 1) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: `Principal applied (₹${numPrincipal}) + Interest applied (₹${numInterest}) must exactly equal total amount received (₹${numTotal}).`,
-        },
-        { status: 400 }
-      );
-    }
-
-    if (principalPaise > currentPrincipalPaise) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: `Principal applied (₹${numPrincipal}) cannot exceed outstanding principal (₹${currentPrincipalPaise / 100}).`,
-        },
-        { status: 400 }
-      );
+      if (isNaN(clientIntPaise) || clientIntPaise < 0 || isNaN(clientPrinPaise) || clientPrinPaise < 0) {
+        return NextResponse.json({ success: false, error: "Interest and principal amounts cannot be negative" }, { status: 400 });
+      }
+      if (Math.abs(clientIntPaise + clientPrinPaise - totalPaise) > 1) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: `Interest applied (₹${Number(interestAppliedRupees)}) + Principal applied (₹${Number(principalAppliedRupees)}) must equal total received (₹${numTotal}).`,
+          },
+          { status: 400 }
+        );
+      }
+      if (clientPrinPaise > 0 && clientIntPaise < unpaidInterestPaise - 1) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: `Every penny of unpaid interest (₹${(unpaidInterestPaise / 100).toLocaleString("en-IN")}) must be recovered first before deducting from initial principal.`,
+          },
+          { status: 400 }
+        );
+      }
     }
 
-    const newOutstandingPrincipalPaise = currentPrincipalPaise - principalPaise;
+    const newOutstandingPrincipalPaise = Math.max(0, currentPrincipalPaise - principalPaise);
+    const numPrincipal = principalPaise / 100;
+    const numInterest = interestPaise / 100;
 
-    // Generate receipt number
+    // Generate unique receipt number
     const currentYear = new Date().getFullYear();
-    const countThisYear = await FinancePayment.countDocuments({
-      createdAt: {
-        $gte: new Date(`${currentYear}-01-01`),
-        $lte: new Date(`${currentYear}-12-31T23:59:59.999Z`),
-      },
-    });
-    const receiptNumber = `SJ-RCP-${currentYear}-${(countThisYear + 1).toString().padStart(4, "0")}`;
+    const countAll = await FinancePayment.countDocuments();
+    let seq = countAll + 1;
+    let receiptNumber = `SJ-RCP-${currentYear}-${seq.toString().padStart(4, "0")}`;
+    while (await FinancePayment.exists({ receiptNumber })) {
+      seq++;
+      receiptNumber = `SJ-RCP-${currentYear}-${seq.toString().padStart(4, "0")}`;
+    }
 
     const payment = await FinancePayment.create({
       receiptNumber,
       loanId: loan._id,
-      customerId: loan.customerId._id || loan.customerId,
-      paymentDate: paymentDate.trim(),
+      customerId: (loan.customerId as any)._id || loan.customerId,
+      paymentDate: cleanPayDate,
       totalAmountPaise: totalPaise,
       principalAppliedPaise: principalPaise,
       interestAppliedPaise: interestPaise,
       paymentMethod,
       referenceTransactionId: referenceTransactionId?.trim(),
       previousOutstandingPrincipalPaise: currentPrincipalPaise,
-      newOutstandingPrincipalPaise: newOutstandingPrincipalPaise,
+      newOutstandingPrincipalPaise,
       notes: notes?.trim(),
     });
 
-    // Update loan record
-    loan.currentOutstandingPrincipalPaise = newOutstandingPrincipalPaise;
-    loan.totalInterestPaidPaise = (loan.totalInterestPaidPaise || 0) + interestPaise;
-    loan.totalPrincipalPaidPaise = (loan.totalPrincipalPaidPaise || 0) + principalPaise;
+    // Recompute updated loan ledger as of today (or paymentDate if future)
+    const todayIST = getTodayIST();
+    const evalDate = cleanPayDate > todayIST ? cleanPayDate : todayIST;
+    const ledgerAfter = calculateLoanLedger({
+      mortgageDate: loan.mortgageDate,
+      originalPrincipalRupees: (loan.originalPrincipalPaise || 0) / 100,
+      asOfDate: evalDate,
+      monthlyRate: loan.monthlyRate || 2,
+      interestMode: loan.interestMode || "yearly_compound",
+      payments: [...(existingPayments as any[]), payment.toObject()],
+    });
 
-    if (newOutstandingPrincipalPaise === 0) {
+    // Update loan record
+    loan.currentOutstandingPrincipalPaise = ledgerAfter.outstandingPrincipalPaise;
+    loan.totalInterestPaidPaise = ledgerAfter.totalInterestPaidPaise;
+    loan.totalPrincipalPaidPaise = ledgerAfter.totalPrincipalPaidPaise;
+    loan.accruedInterestPaise = ledgerAfter.unpaidInterestPaise;
+    loan.totalOutstandingDuePaise = ledgerAfter.totalDuePaise;
+    loan.asOfDateLastCalculated = evalDate;
+
+    if (ledgerAfter.outstandingPrincipalPaise === 0 && ledgerAfter.unpaidInterestPaise === 0) {
       loan.status = "closed";
       loan.closedDate = new Date();
-      loan.closureNotes = `Settled fully via receipt ${receiptNumber} on ${paymentDate}`;
+      loan.closureNotes = `Settled fully via receipt ${receiptNumber} on ${cleanPayDate}`;
     } else {
       loan.status = "partially_paid";
     }
@@ -164,11 +174,40 @@ export async function POST(req: NextRequest) {
     const customerDoc: any = loan.customerId;
     const customerName = customerDoc?.fullName || "Client";
 
+    // Sync to Cash Counter Book (Rojmel) when Cash is received, itemized into Interest & Principal
+    if (paymentMethod === "cash") {
+      const cashDate = cleanPayDate === todayIST ? new Date() : new Date(`${cleanPayDate}T12:00:00.000+05:30`);
+      if (interestPaise > 0) {
+        await CashTransaction.create({
+          transactionType: "credit",
+          category: "loan_interest",
+          amountPaise: interestPaise,
+          purpose: `Gold Loan Interest: ${customerName} [${loan.loanNumber} • ${receiptNumber}]`,
+          referenceId: receiptNumber,
+          performedBy: (sessionUser as any).userId || (sessionUser as any).id,
+          date: cashDate,
+          notes: notes?.trim() || `Interest recovered for ${loan.loanNumber}`,
+        });
+      }
+      if (principalPaise > 0) {
+        await CashTransaction.create({
+          transactionType: "credit",
+          category: "loan_principal",
+          amountPaise: principalPaise,
+          purpose: `Gold Loan Principal Recovery: ${customerName} [${loan.loanNumber} • ${receiptNumber}]`,
+          referenceId: receiptNumber,
+          performedBy: (sessionUser as any).userId || (sessionUser as any).id,
+          date: cashDate,
+          notes: notes?.trim() || `Principal recovered for ${loan.loanNumber}`,
+        });
+      }
+    }
+
     await AuditLog.create({
       action: "PAYMENT_RECORDED",
       module: "finance",
-      description: `Payment ${receiptNumber} of ₹${numTotal.toLocaleString("en-IN")} received for loan ${loan.loanNumber} (${customerName}). Principal applied: ₹${numPrincipal}, Interest applied: ₹${numInterest}. Remaining Principal: ₹${newOutstandingPrincipalPaise / 100}`,
-      performedBy: sessionUser.userId,
+      description: `Payment ${receiptNumber} of ₹${numTotal.toLocaleString("en-IN")} received for loan ${loan.loanNumber} (${customerName}). Interest applied: ₹${numInterest}, Principal applied: ₹${numPrincipal}. Remaining Principal: ₹${ledgerAfter.outstandingPrincipalRupees}`,
+      performedBy: (sessionUser as any).userId || (sessionUser as any).id,
       performedByName: sessionUser.name,
       timestamp: new Date(),
     });
@@ -189,7 +228,9 @@ export async function POST(req: NextRequest) {
         id: loan._id.toString(),
         loanNumber: loan.loanNumber,
         status: loan.status,
-        newOutstandingPrincipalRupees: newOutstandingPrincipalPaise / 100,
+        newOutstandingPrincipalRupees: ledgerAfter.outstandingPrincipalRupees,
+        unpaidInterestRupees: ledgerAfter.unpaidInterestRupees,
+        totalDueRupees: ledgerAfter.totalDueRupees,
       },
       customer: {
         id: customerDoc?._id?.toString(),

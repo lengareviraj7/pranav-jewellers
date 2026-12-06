@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { authenticateRequest, unauthorizedResponse } from "@/lib/api-auth";
 import connectToDatabase from "@/lib/mongodb";
 import FinanceLoan from "@/models/FinanceLoan";
+import FinancePayment from "@/models/FinancePayment";
 import Customer from "@/models/Customer";
-import { calculateMortgageInterest, getTodayIST } from "@/lib/mortgage-engine";
+import { calculateLoanLedger, getTodayIST } from "@/lib/mortgage-engine";
 
 export async function GET(req: NextRequest) {
   const sessionUser = await authenticateRequest(req);
@@ -20,39 +21,37 @@ export async function GET(req: NextRequest) {
       .sort({ mortgageDate: 1 })
       .lean();
 
+    const loanIds = activeLoans.map((l: any) => l._id);
+    const allPayments = await FinancePayment.find({ loanId: { $in: loanIds } })
+      .sort({ paymentDate: 1, createdAt: 1 })
+      .lean();
+
+    const paymentsByLoan = new Map<string, any[]>();
+    for (const p of allPayments) {
+      const k = (p as any).loanId.toString();
+      if (!paymentsByLoan.has(k)) paymentsByLoan.set(k, []);
+      paymentsByLoan.get(k)!.push(p);
+    }
+
     let grandTotalPrincipalPaise = 0;
     let grandTotalInterestPaise = 0;
     let grandTotalDuePaise = 0;
     let grandTotalPaidPaise = 0;
 
     const dues = activeLoans.map((loan: any) => {
-      const currentPrincipal = loan.currentOutstandingPrincipalPaise ?? loan.originalPrincipalPaise;
-      let accruedInterestRupees = 0;
-      let totalDueRupees = currentPrincipal / 100;
-      let elapsedDesc = "";
-      let chargeableMonths = 0;
+      const loanPayDocs = paymentsByLoan.get(loan._id.toString()) || [];
+      const ledger = calculateLoanLedger({
+        mortgageDate: loan.mortgageDate,
+        originalPrincipalRupees: (loan.originalPrincipalPaise || 0) / 100,
+        asOfDate: todayIST,
+        monthlyRate: loan.monthlyRate || 2,
+        interestMode: loan.interestMode || "yearly_compound",
+        payments: loanPayDocs,
+      });
 
-      try {
-        const calc = calculateMortgageInterest({
-          mortgageDate: loan.mortgageDate,
-          principalRupees: currentPrincipal / 100,
-          asOfDate: todayIST,
-          monthlyRate: loan.monthlyRate,
-          interestMode: loan.interestMode,
-        });
-        accruedInterestRupees = calc.interestRupees;
-        totalDueRupees = calc.totalDueRupees;
-        elapsedDesc = calc.elapsedDescription;
-        chargeableMonths = calc.chargeableMonths;
-        grandTotalInterestPaise += calc.interestPaise;
-      } catch {
-        accruedInterestRupees = (loan.accruedInterestPaise || 0) / 100;
-        totalDueRupees = (currentPrincipal + (loan.accruedInterestPaise || 0)) / 100;
-        grandTotalInterestPaise += loan.accruedInterestPaise || 0;
-      }
-
-      grandTotalPrincipalPaise += currentPrincipal;
-      grandTotalPaidPaise += (loan.totalPrincipalPaidPaise || 0) + (loan.totalInterestPaidPaise || 0);
+      grandTotalPrincipalPaise += ledger.outstandingPrincipalPaise;
+      grandTotalInterestPaise += ledger.unpaidInterestPaise;
+      grandTotalPaidPaise += ledger.totalPaidPaise;
 
       const isOverdue = Boolean(loan.dueDate && loan.dueDate < todayIST);
 
@@ -71,13 +70,15 @@ export async function GET(req: NextRequest) {
         isOverdue,
         monthlyRate: loan.monthlyRate,
         interestMode: loan.interestMode,
-        originalPrincipalRupees: loan.originalPrincipalPaise / 100,
-        outstandingPrincipalRupees: currentPrincipal / 100,
-        accruedInterestRupees,
-        totalDueRupees,
-        totalPaidRupees: ((loan.totalPrincipalPaidPaise || 0) + (loan.totalInterestPaidPaise || 0)) / 100,
-        elapsedDescription: elapsedDesc,
-        chargeableMonths,
+        originalPrincipalRupees: ledger.originalPrincipalRupees,
+        outstandingPrincipalRupees: ledger.outstandingPrincipalRupees,
+        totalAccruedInterestRupees: ledger.totalAccruedInterestRupees,
+        totalBillRupees: ledger.totalBillRupees,
+        accruedInterestRupees: ledger.unpaidInterestRupees,
+        totalDueRupees: ledger.totalDueRupees,
+        totalPaidRupees: ledger.totalPaidRupees,
+        elapsedDescription: ledger.elapsedDescription,
+        chargeableMonths: ledger.chargeableMonths,
         pledgedItemsCount: (loan.pledgedItems || []).length,
         totalPledgedNetWeight: loan.totalPledgedNetWeight || 0,
         status: isOverdue ? "overdue" : loan.status,

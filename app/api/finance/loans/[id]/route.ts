@@ -3,7 +3,7 @@ import { authenticateRequest, unauthorizedResponse } from "@/lib/api-auth";
 import connectToDatabase from "@/lib/mongodb";
 import FinanceLoan from "@/models/FinanceLoan";
 import FinancePayment from "@/models/FinancePayment";
-import { calculateMortgageInterest, getTodayIST } from "@/lib/mortgage-engine";
+import { calculateLoanLedger, getTodayIST } from "@/lib/mortgage-engine";
 
 export async function GET(req: NextRequest, { params }: { params: { id: string } }) {
   const sessionUser = await authenticateRequest(req);
@@ -22,56 +22,53 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
     }
 
     const todayIST = getTodayIST();
-    const currentPrincipal = loan.currentOutstandingPrincipalPaise ?? loan.originalPrincipalPaise;
-
-    let calcResult: any = null;
-    let accruedInterestRupees = 0;
-    let totalDueRupees = currentPrincipal / 100;
-
-    if (loan.status !== "closed") {
-      try {
-        calcResult = calculateMortgageInterest({
-          mortgageDate: loan.mortgageDate,
-          principalRupees: currentPrincipal / 100,
-          asOfDate: todayIST,
-          monthlyRate: loan.monthlyRate,
-          interestMode: loan.interestMode,
-        });
-        accruedInterestRupees = calcResult.interestRupees;
-        totalDueRupees = calcResult.totalDueRupees;
-      } catch {
-        accruedInterestRupees = (loan.accruedInterestPaise || 0) / 100;
-        totalDueRupees = (currentPrincipal + (loan.accruedInterestPaise || 0)) / 100;
-      }
-    }
-
     const payments = await FinancePayment.find({ loanId: id })
-      .sort({ paymentDate: -1, createdAt: -1 })
+      .sort({ paymentDate: 1, createdAt: 1 })
       .lean();
 
-    const formattedPayments = payments.map((p: any) => ({
-      ...p,
-      id: p._id.toString(),
-      totalAmountRupees: p.totalAmountPaise / 100,
-      principalAppliedRupees: p.principalAppliedPaise / 100,
-      interestAppliedRupees: p.interestAppliedPaise / 100,
-      previousOutstandingPrincipalRupees: p.previousOutstandingPrincipalPaise / 100,
-      newOutstandingPrincipalRupees: p.newOutstandingPrincipalPaise / 100,
-    }));
+    const ledger = calculateLoanLedger({
+      mortgageDate: loan.mortgageDate,
+      originalPrincipalRupees: (loan.originalPrincipalPaise || 0) / 100,
+      asOfDate: todayIST,
+      monthlyRate: loan.monthlyRate || 2,
+      interestMode: loan.interestMode || "yearly_compound",
+      payments: payments as any[],
+    });
+
+    const isClosed = loan.status === "closed";
+    const accruedInterestRupees = isClosed ? 0 : ledger.unpaidInterestRupees;
+    const outstandingPrincipalRupees = isClosed ? 0 : ledger.outstandingPrincipalRupees;
+    const totalDueRupees = isClosed ? 0 : ledger.totalDueRupees;
+
+    const formattedPayments = [...payments]
+      .reverse()
+      .map((p: any) => ({
+        ...p,
+        id: p._id.toString(),
+        totalAmountRupees: p.totalAmountPaise / 100,
+        principalAppliedRupees: p.principalAppliedPaise / 100,
+        interestAppliedRupees: p.interestAppliedPaise / 100,
+        previousOutstandingPrincipalRupees: p.previousOutstandingPrincipalPaise / 100,
+        newOutstandingPrincipalRupees: p.newOutstandingPrincipalPaise / 100,
+      }));
 
     return NextResponse.json({
       success: true,
       loan: {
         ...loan,
         id: loan._id.toString(),
-        originalPrincipalRupees: (loan.originalPrincipalPaise || 0) / 100,
-        currentOutstandingPrincipalRupees: currentPrincipal / 100,
+        originalPrincipalRupees: ledger.originalPrincipalRupees,
+        currentOutstandingPrincipalRupees: outstandingPrincipalRupees,
+        totalAccruedInterestRupees: ledger.totalAccruedInterestRupees,
+        totalBillRupees: ledger.totalBillRupees,
         accruedInterestRupees,
         totalDueRupees,
-        totalInterestPaidRupees: (loan.totalInterestPaidPaise || 0) / 100,
-        totalPrincipalPaidRupees: (loan.totalPrincipalPaidPaise || 0) / 100,
+        totalInterestPaidRupees: ledger.totalInterestPaidRupees,
+        totalPrincipalPaidRupees: ledger.totalPrincipalPaidRupees,
+        totalPaidRupees: ledger.totalPaidRupees,
+        elapsedDescription: ledger.elapsedDescription,
       },
-      calcResult,
+      calcResult: ledger,
       payments: formattedPayments,
     });
   } catch (error: any) {

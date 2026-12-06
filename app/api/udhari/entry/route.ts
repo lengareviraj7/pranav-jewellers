@@ -8,7 +8,7 @@ import FinanceLoan from "@/models/FinanceLoan";
 import FinancePayment from "@/models/FinancePayment";
 import UdhariReminder from "@/models/UdhariReminder";
 import AuditLog from "@/models/AuditLog";
-import { calculateMortgageInterest } from "@/lib/mortgage-engine";
+import { calculateLoanLedger } from "@/lib/mortgage-engine";
 
 export const dynamic = "force-dynamic";
 
@@ -63,6 +63,28 @@ export async function GET(req: NextRequest) {
 
           // 2. Payments for this specific object
           const payments = await FinancePayment.find({ loanId: specificLoan._id }).sort({ paymentDate: 1, createdAt: 1 }).lean();
+          const todayIST = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+          const ledger = calculateLoanLedger({
+            mortgageDate: specificLoan.mortgageDate,
+            originalPrincipalRupees: principalPaise / 100,
+            asOfDate: todayIST,
+            monthlyRate: specificLoan.monthlyRate || 2,
+            interestMode: specificLoan.interestMode || "yearly_compound",
+            payments: payments as any[],
+          });
+
+          if (ledger.totalAccruedInterestPaise > 0) {
+            rawEvents.push({
+              id: `loan_int_${specificLoan._id.toString()}`,
+              type: "gave",
+              amountPaise: ledger.totalAccruedInterestPaise,
+              date: new Date(),
+              description: `Accrued Interest (${lNum}) • ${ledger.elapsedDescription} @ ${specificLoan.monthlyRate || 2}%/mo`,
+              saleNumber: lNum,
+              saleId: specificLoan._id.toString(),
+            });
+          }
+
           for (const pay of payments) {
             const pDate = new Date(pay.paymentDate || (pay as any).createdAt);
             const pNum = pay.receiptNumber || "RCP";
@@ -281,9 +303,19 @@ export async function GET(req: NextRequest) {
         const custIds = matchingCustomers.map((c: any) => c._id);
         const loans = await FinanceLoan.find({ customerId: { $in: custIds } }).lean();
         const loanIds = loans.map((l: any) => l._id);
-        const payments = await FinancePayment.find({ loanId: { $in: loanIds } }).lean();
+        const payments = await FinancePayment.find({ loanId: { $in: loanIds } })
+          .sort({ paymentDate: 1, createdAt: 1 })
+          .lean();
 
-        // 1. Loans issued (YOU GAVE)
+        const todayIST = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+        const paymentsByLoanMap = new Map<string, any[]>();
+        for (const p of payments) {
+          const k = (p as any).loanId.toString();
+          if (!paymentsByLoanMap.has(k)) paymentsByLoanMap.set(k, []);
+          paymentsByLoanMap.get(k)!.push(p);
+        }
+
+        // 1. Loans issued + accrued interest (YOU GAVE)
         for (const loan of loans) {
           const lDate = new Date(loan.mortgageDate || (loan as any).createdAt);
           const lNum = loan.loanNumber || "LOAN";
@@ -300,6 +332,27 @@ export async function GET(req: NextRequest) {
             saleNumber: lNum,
             saleId: loan._id.toString(),
           });
+
+          const loanPays = paymentsByLoanMap.get(loan._id.toString()) || [];
+          const ledger = calculateLoanLedger({
+            mortgageDate: loan.mortgageDate,
+            originalPrincipalRupees: (loan.originalPrincipalPaise || 0) / 100,
+            asOfDate: todayIST,
+            monthlyRate: loan.monthlyRate || 2,
+            interestMode: loan.interestMode || "yearly_compound",
+            payments: loanPays,
+          });
+          if (ledger.totalAccruedInterestPaise > 0) {
+            rawEvents.push({
+              id: `loan_int_${loan._id.toString()}`,
+              type: "gave",
+              amountPaise: ledger.totalAccruedInterestPaise,
+              date: new Date(),
+              description: `Accrued Interest (${lNum}) • ${ledger.elapsedDescription} @ ${loan.monthlyRate || 2}%/mo`,
+              saleNumber: lNum,
+              saleId: loan._id.toString(),
+            });
+          }
         }
 
         // 2. Payments received on loans (YOU GOT)
@@ -685,56 +738,53 @@ export async function POST(req: NextRequest) {
 
       // If customer has an open Finance Loan targeted
       if (targetLoan) {
-        // Record payment against Finance Loan (Interest First, then Principal!)
-        const currentPrincipalRupees = (targetLoan.currentOutstandingPrincipalPaise ?? targetLoan.originalPrincipalPaise) / 100;
+        // Record payment against Finance Loan (STRICT Interest First, then Principal!)
         const todayIST = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-        let accruedInterestRupees = 0;
-        try {
-          const calc = calculateMortgageInterest({
-            mortgageDate: targetLoan.mortgageDate,
-            principalRupees: currentPrincipalRupees,
-            asOfDate: todayIST,
-            monthlyRate: targetLoan.monthlyRate || 2,
-            interestMode: targetLoan.interestMode || "yearly_compound",
-          });
-          const interestPaidRupees = (targetLoan.totalInterestPaidPaise || 0) / 100;
-          accruedInterestRupees = Math.max(0, calc.interestRupees - interestPaidRupees);
-        } catch {
-          accruedInterestRupees = Math.max(0, ((targetLoan.accruedInterestPaise || 0) / 100) - ((targetLoan.totalInterestPaidPaise || 0) / 100));
+        const payDateStr = date ? new Date(date).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) : todayIST;
+        const existingPays = await FinancePayment.find({ loanId: targetLoan._id })
+          .sort({ paymentDate: 1, createdAt: 1 })
+          .lean();
+
+        const ledgerBefore = calculateLoanLedger({
+          mortgageDate: targetLoan.mortgageDate,
+          originalPrincipalRupees: (targetLoan.originalPrincipalPaise || 0) / 100,
+          asOfDate: payDateStr,
+          monthlyRate: targetLoan.monthlyRate || 2,
+          interestMode: targetLoan.interestMode || "yearly_compound",
+          payments: existingPays as any[],
+        });
+
+        if (amountPaise > ledgerBefore.totalDuePaise + 1) {
+          return NextResponse.json(
+            {
+              success: false,
+              error: `Amount received (₹${numAmount.toLocaleString("en-IN")}) exceeds loan due of ₹${ledgerBefore.totalDueRupees.toLocaleString("en-IN")}.`,
+            },
+            { status: 400 }
+          );
         }
 
-        let interestAppliedRupees = 0;
-        let principalAppliedRupees = 0;
-        if (numAmount <= accruedInterestRupees) {
-          interestAppliedRupees = numAmount;
-          principalAppliedRupees = 0;
-        } else {
-          interestAppliedRupees = accruedInterestRupees;
-          principalAppliedRupees = Math.min(numAmount - accruedInterestRupees, currentPrincipalRupees);
-        }
-
-        const intPaise = Math.round(interestAppliedRupees * 100);
-        const prinPaise = Math.round(principalAppliedRupees * 100);
-
-        targetLoan.totalInterestPaidPaise = (targetLoan.totalInterestPaidPaise || 0) + intPaise;
-        targetLoan.totalPrincipalPaidPaise = (targetLoan.totalPrincipalPaidPaise || 0) + prinPaise;
-        const prevPrincipalPaise = targetLoan.currentOutstandingPrincipalPaise ?? targetLoan.originalPrincipalPaise;
+        const intPaise = Math.min(amountPaise, ledgerBefore.unpaidInterestPaise);
+        const prinPaise = Math.min(amountPaise - intPaise, ledgerBefore.outstandingPrincipalPaise);
+        const prevPrincipalPaise = ledgerBefore.outstandingPrincipalPaise;
         const remainingPrincipalPaise = Math.max(0, prevPrincipalPaise - prinPaise);
-        targetLoan.currentOutstandingPrincipalPaise = remainingPrincipalPaise;
-        targetLoan.status = remainingPrincipalPaise <= 0 ? "closed" : "partially_paid";
-        if (remainingPrincipalPaise <= 0) targetLoan.closedDate = todayIST;
-        await targetLoan.save();
 
         const custId = targetLoan.customerId?._id || targetLoan.customerId || (customerDoc ? customerDoc._id : null);
 
-        // Create FinancePayment
+        // Generate unique FinancePayment receipt number
         const payCount = await FinancePayment.countDocuments();
-        const receiptNumber = `SJ-RCP-${new Date().getFullYear()}-${String(payCount + 1).padStart(4, "0")}`;
-        await FinancePayment.create({
+        let pSeq = payCount + 1;
+        let receiptNumber = `SJ-RCP-${new Date().getFullYear()}-${String(pSeq).padStart(4, "0")}`;
+        while (await FinancePayment.exists({ receiptNumber })) {
+          pSeq++;
+          receiptNumber = `SJ-RCP-${new Date().getFullYear()}-${String(pSeq).padStart(4, "0")}`;
+        }
+
+        const newPayment = await FinancePayment.create({
           loanId: targetLoan._id,
           customerId: custId,
           receiptNumber,
-          paymentDate: todayIST,
+          paymentDate: payDateStr,
           totalAmountPaise: amountPaise,
           interestAppliedPaise: intPaise,
           principalAppliedPaise: prinPaise,
@@ -744,22 +794,57 @@ export async function POST(req: NextRequest) {
           notes: notes || "Payment received via Customer Khatabook",
         });
 
-        // Record in CashTransaction
+        const evalDate = payDateStr > todayIST ? payDateStr : todayIST;
+        const ledgerAfter = calculateLoanLedger({
+          mortgageDate: targetLoan.mortgageDate,
+          originalPrincipalRupees: (targetLoan.originalPrincipalPaise || 0) / 100,
+          asOfDate: evalDate,
+          monthlyRate: targetLoan.monthlyRate || 2,
+          interestMode: targetLoan.interestMode || "yearly_compound",
+          payments: [...(existingPays as any[]), newPayment.toObject()],
+        });
+
+        targetLoan.totalInterestPaidPaise = ledgerAfter.totalInterestPaidPaise;
+        targetLoan.totalPrincipalPaidPaise = ledgerAfter.totalPrincipalPaidPaise;
+        targetLoan.currentOutstandingPrincipalPaise = ledgerAfter.outstandingPrincipalPaise;
+        targetLoan.accruedInterestPaise = ledgerAfter.unpaidInterestPaise;
+        targetLoan.totalOutstandingDuePaise = ledgerAfter.totalDuePaise;
+        targetLoan.asOfDateLastCalculated = evalDate;
+        targetLoan.status = ledgerAfter.outstandingPrincipalPaise <= 0 && ledgerAfter.unpaidInterestPaise <= 0 ? "closed" : "partially_paid";
+        if (targetLoan.status === "closed") targetLoan.closedDate = new Date();
+        await targetLoan.save();
+
+        // Record itemized entries in CashTransaction using valid schema enum categories
         if (resolvedMode === "cash") {
-          await CashTransaction.create({
-            transactionType: "credit",
-            category: "finance_recovery",
-            amountPaise,
-            purpose: `Girvi Collection (YOU GOT): ${finalCustName} [${customerPhone}]`,
-            referenceId: receiptNumber,
-            date: txnDate,
-            notes: notes || "Payment collected via Customer Khata Ledger",
-          });
+          if (intPaise > 0) {
+            await CashTransaction.create({
+              transactionType: "credit",
+              category: "loan_interest",
+              amountPaise: intPaise,
+              purpose: `Gold Loan Interest (Khata): ${finalCustName} [${targetLoan.loanNumber} • ${receiptNumber}]`,
+              referenceId: receiptNumber,
+              performedBy: (sessionUser as any).userId || (sessionUser as any).id,
+              date: txnDate,
+              notes: notes || "Interest collected via Customer Khata Ledger",
+            });
+          }
+          if (prinPaise > 0) {
+            await CashTransaction.create({
+              transactionType: "credit",
+              category: "loan_principal",
+              amountPaise: prinPaise,
+              purpose: `Gold Loan Principal (Khata): ${finalCustName} [${targetLoan.loanNumber} • ${receiptNumber}]`,
+              referenceId: receiptNumber,
+              performedBy: (sessionUser as any).userId || (sessionUser as any).id,
+              date: txnDate,
+              notes: notes || "Principal collected via Customer Khata Ledger",
+            });
+          }
         }
 
         return NextResponse.json({
           success: true,
-          message: `Payment of ₹${numAmount.toLocaleString("en-IN")} recorded successfully on loan ${targetLoan.loanNumber} (YOU GOT).`,
+          message: `Payment of ₹${numAmount.toLocaleString("en-IN")} recorded (Interest ₹${(intPaise / 100).toLocaleString("en-IN")} + Principal ₹${(prinPaise / 100).toLocaleString("en-IN")}) on loan ${targetLoan.loanNumber}.`,
         });
       }
 
