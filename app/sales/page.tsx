@@ -14,6 +14,7 @@ import {
   Sparkles,
   ArrowUpRight,
   TrendingUp,
+  TrendingDown,
   DollarSign,
   Filter,
   X,
@@ -22,13 +23,12 @@ import {
   ReceiptText,
   FileSpreadsheet,
   Download,
-  History,
+  Edit2,
   FileText,
   BookOpen,
 } from "lucide-react";
 import { TiltCard, AnimatedNumber } from "@/components/Motion";
 import { usePrivacy } from "@/components/PrivacyContext";
-import CustomerKhataModal, { KhataCustomer } from "@/components/CustomerKhataModal";
 
 interface SaleRecord {
   _id: string;
@@ -105,9 +105,12 @@ export default function SalesPage() {
     customerName: string;
   } | null>(null);
 
-  // Customer Full Lifetime Statement Modal (Khatabook view)
-  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
-  const [selectedKhataCustomer, setSelectedKhataCustomer] = useState<KhataCustomer | null>(null);
+  // Edit Profit / Loss Modal
+  const [editProfitSale, setEditProfitSale] = useState<SaleRecord | null>(null);
+  const [profitType, setProfitType] = useState<"profit" | "loss">("profit");
+  const [profitAmountInput, setProfitAmountInput] = useState("");
+  const [profitNotesInput, setProfitNotesInput] = useState("");
+  const [savingProfit, setSavingProfit] = useState(false);
 
   const fetchSales = useCallback(async () => {
     try {
@@ -169,15 +172,59 @@ export default function SalesPage() {
     setIsCollectOpen(true);
   };
 
-  // Handle open customer lifetime history modal (Khatabook view)
-  const openHistoryModal = (sale: SaleRecord) => {
-    setSelectedKhataCustomer({
-      name: sale.customer.name,
-      phone: sale.customer.phone,
-      address: sale.customer.address,
-      saleId: sale._id,
-    });
-    setIsHistoryOpen(true);
+  // Handle open Edit Profit & Loss Modal
+  const openEditProfitModal = (sale: SaleRecord) => {
+    const currentProfitRupees = (sale.profitPaise || 0) / 100;
+    setEditProfitSale(sale);
+    setProfitType(currentProfitRupees < 0 ? "loss" : "profit");
+    setProfitAmountInput(String(Math.abs(currentProfitRupees)));
+    setProfitNotesInput("");
+  };
+
+  // Submit updated Profit / Loss
+  const handleSaveProfitLoss = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editProfitSale || savingProfit) return;
+
+    const amt = parseFloat(profitAmountInput);
+    if (isNaN(amt) || amt < 0) {
+      setError("Please enter a valid non-negative amount for Profit / Loss.");
+      return;
+    }
+
+    try {
+      setSavingProfit(true);
+      setError(null);
+      const res = await fetch(`/api/sales/${editProfitSale._id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          profitType,
+          amountRupees: amt,
+          notes: profitNotesInput.trim() || undefined,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to update Profit / Loss");
+      }
+
+      const signed = profitType === "loss" ? -amt : amt;
+      setSuccessMsg(
+        `Updated ${profitType === "loss" ? "Loss" : "Profit"} for ${editProfitSale.saleNumber} to ${
+          signed >= 0 ? `+₹${signed.toLocaleString("en-IN")}` : `-₹${Math.abs(signed).toLocaleString("en-IN")}`
+        }`
+      );
+      setEditProfitSale(null);
+      fetchSales();
+      window.dispatchEvent(new Event("sj-refresh-data"));
+      setTimeout(() => setSuccessMsg(null), 4000);
+    } catch (err: any) {
+      setError(err.message || "Failed to update Profit / Loss");
+    } finally {
+      setSavingProfit(false);
+    }
   };
 
   // Submit Collect Payment
@@ -570,20 +617,15 @@ export default function SalesPage() {
                       </td>
 
                       <td className="px-4 py-3">
-                        <button
-                          onClick={() => openHistoryModal(s)}
-                          className="text-left group"
-                          title="Click to view customer Khata ledger"
-                        >
-                          <p className="font-bold text-white group-hover:text-luxury-gold transition-colors flex items-center gap-1">
-                            <span>{s.customer.name}</span>
-                            <span className="text-[10px] text-luxury-gold-champagne font-mono">↗</span>
+                        <div className="text-left">
+                          <p className="font-bold text-white">
+                            {s.customer.name}
                           </p>
                           <p className="text-[10px] font-mono text-luxury-gold-champagne">{s.customer.phone}</p>
                           {s.customer.address && (
                             <p className="text-[10px] text-luxury-muted truncate max-w-[140px]">{s.customer.address}</p>
                           )}
-                        </button>
+                        </div>
                       </td>
 
                       <td className="px-4 py-3">
@@ -688,14 +730,15 @@ export default function SalesPage() {
                             <Phone className="h-4 w-4" />
                           </a>
 
-                          {/* Full Customer History Statement Button */}
+                          {/* Edit Profit & Loss Button */}
                           <button
-                            onClick={() => openHistoryModal(s)}
-                            title="View Full Customer Purchase & Payment History"
-                            className="flex items-center gap-1 rounded-lg bg-white/5 border border-white/10 px-2 py-1 text-[11px] font-semibold text-white/80 hover:bg-white/15 hover:text-white transition-all"
+                            type="button"
+                            onClick={() => openEditProfitModal(s)}
+                            title="Edit Profit or Loss for this sale"
+                            className="flex items-center gap-1 rounded-lg bg-luxury-gold/15 border border-luxury-gold/40 px-2.5 py-1 text-[11px] font-bold text-luxury-gold-bright hover:bg-luxury-gold hover:text-black transition-all btn-3d"
                           >
-                            <History className="h-3 w-3 text-luxury-gold" />
-                            <span>History</span>
+                            <Edit2 className="h-3 w-3" />
+                            <span>Edit P&amp;L</span>
                           </button>
 
                           {/* Open in Udhari Khata if balance > 0 */}
@@ -1084,7 +1127,7 @@ export default function SalesPage() {
                     className="w-full flex items-center justify-between p-3 text-left hover:bg-white/[0.03] transition"
                   >
                     <span className="text-xs font-bold text-luxury-gold-champagne flex items-center gap-2">
-                      <History className="h-4 w-4 text-luxury-gold" />
+                      <Clock className="h-4 w-4 text-luxury-gold" />
                       <span>
                         Customer History &amp; Installments ({activeSale.payments?.length || 0})
                       </span>
@@ -1201,15 +1244,138 @@ export default function SalesPage() {
       )}
 
       {/* ========================================================
-          MODAL 2: CUSTOMER KHATABOOK LEDGER & STATEMENT
+          MODAL 2: EDIT PROFIT & LOSS AFTER SALE
           ======================================================== */}
-      {isHistoryOpen && selectedKhataCustomer && (
-        <CustomerKhataModal
-          customer={selectedKhataCustomer}
-          isOpen={isHistoryOpen}
-          onClose={() => setIsHistoryOpen(false)}
-          onDataChanged={fetchSales}
-        />
+      {editProfitSale && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md overflow-y-auto modal-backdrop">
+          <div className="relative w-full max-w-md rounded-2xl border border-luxury-gold/40 bg-luxury-graphite text-white shadow-2xl p-5 sm:p-6 modal-content space-y-4">
+            <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
+              <div>
+                <h3 className="font-serif text-lg font-bold text-white flex items-center gap-2">
+                  <TrendingUp className="h-5 w-5 text-luxury-gold" />
+                  <span>Edit Profit &amp; Loss</span>
+                </h3>
+                <p className="text-[11px] text-luxury-muted mt-0.5">
+                  {editProfitSale.saleNumber} • {editProfitSale.customer.name}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditProfitSale(null)}
+                className="rounded-lg p-1.5 text-luxury-muted hover:bg-white/10 hover:text-white transition"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Sale Summary Strip */}
+            <div className="rounded-xl border border-white/10 bg-black/40 p-3 flex items-center justify-between text-xs">
+              <div className="min-w-0 pr-2">
+                <p className="font-semibold text-white truncate">{editProfitSale.itemName}</p>
+                <p className="text-[10px] text-luxury-muted mt-0.5">
+                  Invoice: <span className="font-mono text-white font-semibold">{maskINR(editProfitSale.sellingPricePaise / 100)}</span>
+                </p>
+              </div>
+              <div className="text-right shrink-0">
+                <span className="text-[10px] uppercase text-luxury-muted block">Current P&amp;L</span>
+                <span
+                  className={`font-mono font-bold text-sm ${
+                    editProfitSale.profitPaise >= 0 ? "text-emerald-400" : "text-rose-400"
+                  }`}
+                >
+                  {editProfitSale.profitPaise >= 0
+                    ? `+${maskINR(editProfitSale.profitPaise / 100)}`
+                    : `-${maskINR(Math.abs(editProfitSale.profitPaise / 100))}`}
+                </span>
+              </div>
+            </div>
+
+            <form onSubmit={handleSaveProfitLoss} className="space-y-4">
+              {/* Profit vs Loss Switch */}
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-luxury-gold-champagne mb-1.5">
+                  Select Type
+                </label>
+                <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-black/50 border border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => setProfitType("profit")}
+                    className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition-all ${
+                      profitType === "profit"
+                        ? "bg-emerald-500 text-black shadow-sm"
+                        : "text-luxury-muted hover:text-white"
+                    }`}
+                  >
+                    <TrendingUp className="h-3.5 w-3.5" />
+                    <span>Profit (+₹)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setProfitType("loss")}
+                    className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition-all ${
+                      profitType === "loss"
+                        ? "bg-rose-500 text-white shadow-sm"
+                        : "text-luxury-muted hover:text-white"
+                    }`}
+                  >
+                    <TrendingDown className="h-3.5 w-3.5" />
+                    <span>Loss (-₹)</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Amount */}
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-luxury-gold-champagne mb-1.5">
+                  {profitType === "loss" ? "Loss Amount (₹) *" : "Profit Amount (₹) *"}
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  required
+                  value={profitAmountInput}
+                  onChange={(e) => setProfitAmountInput(e.target.value)}
+                  placeholder="Enter amount in ₹ (e.g. 1200)"
+                  className="w-full rounded-xl border border-luxury-gold/40 bg-black/60 px-3.5 py-2.5 text-sm font-mono font-bold text-white placeholder:text-neutral-500 focus:border-luxury-gold focus:outline-none"
+                />
+              </div>
+
+              {/* Optional Reason / Notes */}
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-luxury-muted mb-1.5">
+                  Notes (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={profitNotesInput}
+                  onChange={(e) => setProfitNotesInput(e.target.value)}
+                  placeholder="e.g. Making charge adjustment or discount"
+                  className="w-full rounded-xl border border-white/10 bg-black/60 px-3.5 py-2 text-xs text-white placeholder:text-neutral-500 focus:border-luxury-gold focus:outline-none"
+                />
+              </div>
+
+              {/* Actions */}
+              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-white/[0.08]">
+                <button
+                  type="button"
+                  onClick={() => setEditProfitSale(null)}
+                  className="rounded-xl border border-white/20 px-4 py-2 text-xs font-semibold text-white/80 hover:bg-white/10 transition"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingProfit}
+                  className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-luxury-gold via-luxury-gold-bright to-luxury-gold-dark px-5 py-2 text-xs font-bold text-black shadow-gold-glow hover:brightness-105 active:scale-95 transition disabled:opacity-50"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <span>{savingProfit ? "Saving..." : "Save Profit / Loss"}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );
