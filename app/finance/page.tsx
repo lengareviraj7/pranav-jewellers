@@ -30,6 +30,7 @@ import {
   Gem,
   CheckCircle2,
   Lock,
+  Trash2,
 } from "lucide-react";
 import {
   calculateLoanLedger,
@@ -587,6 +588,70 @@ function FinanceDashboardContent() {
     }
   };
 
+  const handleDeleteLoan = async (loan: FinanceLoan) => {
+    const id = loan.id || loan._id;
+    if (!confirm(`Delete Girvi loan ${loan.loanNumber} (₹${loan.originalPrincipalRupees.toLocaleString("en-IN")}) and all its payment receipts & Cash Book entries?`)) {
+      return;
+    }
+    try {
+      setError(null);
+      const res = await fetch(`/api/finance/loans/${id}`, { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || "Failed to delete loan");
+      showToast(data.message || `Loan ${loan.loanNumber} deleted ✅`);
+      if (viewHistoryLoan && (viewHistoryLoan.id || viewHistoryLoan._id) === id) {
+        setViewHistoryLoan(null);
+      }
+      await fetchData();
+      window.dispatchEvent(new CustomEvent("sj-refresh-data"));
+    } catch (err: any) {
+      alert(err.message || "Failed to delete loan");
+    }
+  };
+
+  const handleDeleteFinanceCustomer = async (cust: Customer) => {
+    const cId = (cust.id || cust._id).toString();
+    if (!confirm(`Delete Gold Finance profile for ${cust.fullName} and ALL their Girvi loans/receipts? (Any separate Udhari records will NOT be touched.)`)) {
+      return;
+    }
+    try {
+      setError(null);
+      const res = await fetch(`/api/finance/customers/${cId}`, { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || "Failed to delete customer");
+      showToast(data.message || `Deleted ${cust.fullName} from Gold Finance ✅`);
+      if (selectedCustomerId === cId) setSelectedCustomerId(null);
+      await fetchData();
+      window.dispatchEvent(new CustomEvent("sj-refresh-data"));
+    } catch (err: any) {
+      alert(err.message || "Failed to delete customer");
+    }
+  };
+
+  const handleDeleteReceipt = async (receiptId: string, receiptNum?: string) => {
+    if (!confirm(`Delete receipt ${receiptNum || ""}? Loan principal & interest balances will automatically recalculate.`)) {
+      return;
+    }
+    try {
+      setError(null);
+      const res = await fetch(`/api/finance/payments/${receiptId}`, { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || "Failed to delete receipt");
+      showToast(data.message || `Deleted receipt ${receiptNum} ✅`);
+      await fetchData();
+      if (viewHistoryLoan) {
+        const lRes = await fetch(`/api/finance/loans/${viewHistoryLoan.id || viewHistoryLoan._id}`);
+        const lJson = await lRes.json();
+        if (lJson.success && lJson.loan) {
+          setViewHistoryLoan({ ...lJson.loan, paymentHistory: lJson.payments });
+        }
+      }
+      window.dispatchEvent(new CustomEvent("sj-refresh-data"));
+    } catch (err: any) {
+      alert(err.message || "Failed to delete receipt");
+    }
+  };
+
   // Open Payment Modal
   const openPayModal = (loan: FinanceLoan) => {
     setActiveLoanForPay(loan);
@@ -1103,6 +1168,17 @@ function FinanceDashboardContent() {
                         >
                           जमा करा
                         </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteFinanceCustomer(cust);
+                          }}
+                          className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-400 hover:bg-rose-600 hover:text-white transition"
+                          title="Delete customer from Gold Finance"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
                       </div>
                     </div>
                   );
@@ -1434,6 +1510,16 @@ function FinanceDashboardContent() {
                                       <Phone className="h-3.5 w-3.5" />
                                     </a>
                                   )}
+
+                                  {/* Delete Loan Entry */}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteLoan(loan)}
+                                    className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1 text-rose-400 hover:bg-rose-600 hover:text-white transition"
+                                    title="Delete Girvi loan entry"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
                                 </div>
                               </td>
                             </tr>
@@ -1979,6 +2065,16 @@ function FinanceDashboardContent() {
                                   >
                                     <MessageCircle className="h-3.5 w-3.5" />
                                   </a>
+
+                                  {/* Delete Loan Entry */}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteLoan(loan)}
+                                    className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1 text-rose-400 hover:bg-rose-600 hover:text-white transition"
+                                    title="Delete Girvi loan entry"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
                                 </div>
                               </td>
                             </tr>
@@ -2351,13 +2447,23 @@ function FinanceDashboardContent() {
                           व्याज: {maskINR(p.interestAppliedRupees || 0)} • मुद्दल: {maskINR(p.principalAppliedRupees || 0)} • पद्धत: {p.paymentMethod || "Cash"}
                         </div>
                       </div>
-                      <div className="text-right">
-                        <span className="font-bold text-sm text-emerald-300 block">
-                          {maskINR(p.totalAmountRupees || 0)}
-                        </span>
-                        <span className="text-[9px] text-neutral-500 block">
-                          उरलेली मुद्दल: {p.newOutstandingPrincipalRupees !== undefined ? maskINR(p.newOutstandingPrincipalRupees) : "-"}
-                        </span>
+                      <div className="flex items-center gap-2.5">
+                        <div className="text-right">
+                          <span className="font-bold text-sm text-emerald-300 block">
+                            {maskINR(p.totalAmountRupees || 0)}
+                          </span>
+                          <span className="text-[9px] text-neutral-500 block">
+                            उरलेली मुद्दल: {p.newOutstandingPrincipalRupees !== undefined ? maskINR(p.newOutstandingPrincipalRupees) : "-"}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteReceipt(p.id || p._id, p.receiptNumber)}
+                          title="Delete receipt and recalculate balance"
+                          className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-400 hover:bg-rose-600 hover:text-white transition"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
                       </div>
                     </div>
                   ))}

@@ -18,6 +18,7 @@ import {
   Printer,
   Sparkles,
   AlertCircle,
+  Trash2,
 } from "lucide-react";
 import { usePrivacy } from "./PrivacyContext";
 
@@ -144,6 +145,42 @@ export default function CustomerKhataModal({
       fetchLedger();
     }
   }, [isOpen, customer, fetchLedger]);
+
+  const handleDeleteEntry = async (entry: LedgerEntry) => {
+    const idStr = entry.id || "";
+    const label = `${entry.description} (₹${entry.amountRupees.toLocaleString("en-IN")})`;
+    if (!confirm(`Delete ledger entry "${label}"?`)) return;
+
+    try {
+      setError(null);
+      let url = "";
+      if (idStr.startsWith("sale_")) {
+        url = `/api/sales/${idStr.replace("sale_", "")}`;
+      } else if (idStr.startsWith("pay_")) {
+        const parts = idStr.split("_"); // pay_<saleId>_<idx|initial>
+        if (parts.length < 3 || parts[2] === "initial") {
+          url = `/api/sales/${entry.saleId}/payment?index=0`;
+        } else {
+          url = `/api/sales/${parts[1]}/payment?index=${parts[2]}`;
+        }
+      } else if (idStr.startsWith("adv_")) {
+        url = `/api/udhari/advance?logId=${encodeURIComponent(idStr.replace("adv_", ""))}`;
+      } else {
+        return;
+      }
+
+      const res = await fetch(url, { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || "Failed to delete entry");
+
+      showToast(data.message || "Entry deleted ✅");
+      await fetchLedger();
+      if (onDataChanged) onDataChanged();
+      window.dispatchEvent(new CustomEvent("sj-refresh-data"));
+    } catch (err: any) {
+      alert(err.message || "Failed to delete entry");
+    }
+  };
 
   if (!isOpen || !customer || !mounted) return null;
 
@@ -485,14 +522,26 @@ export default function CustomerKhataModal({
                     )}
                   </div>
 
-                  {/* Right Column: YOU GOT (Green) */}
-                  <div className="col-span-4 text-right">
-                    {entry.type === "got" ? (
-                      <span className="font-mono text-sm sm:text-base font-bold text-emerald-400">
-                        {maskINR(entry.amountRupees)}
-                      </span>
-                    ) : (
-                      <span className="text-neutral-700 font-mono text-xs">—</span>
+                  {/* Right Column: YOU GOT (Green) & Delete */}
+                  <div className="col-span-4 text-right flex items-center justify-end gap-2">
+                    <div>
+                      {entry.type === "got" ? (
+                        <span className="font-mono text-sm sm:text-base font-bold text-emerald-400">
+                          {maskINR(entry.amountRupees)}
+                        </span>
+                      ) : (
+                        <span className="text-neutral-700 font-mono text-xs">—</span>
+                      )}
+                    </div>
+                    {(entry.id.startsWith("sale_") || entry.id.startsWith("pay_") || entry.id.startsWith("adv_")) && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteEntry(entry)}
+                        title="Delete this entry"
+                        className="rounded-lg border border-rose-500/25 bg-rose-500/10 p-1 text-rose-400 hover:bg-rose-600 hover:text-white transition shrink-0"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
                     )}
                   </div>
                 </div>

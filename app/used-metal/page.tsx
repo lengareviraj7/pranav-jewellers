@@ -14,6 +14,7 @@ import {
   ArrowRight,
   ShieldCheck,
   Filter,
+  Trash2,
 } from "lucide-react";
 import { TiltCard, AnimatedNumber } from "@/components/Motion";
 import { usePrivacy } from "@/components/PrivacyContext";
@@ -251,6 +252,25 @@ export default function UsedMetalPage() {
     }
   };
 
+  const handleDeletePurchase = async (p: UsedPurchase) => {
+    const id = p.id || p._id;
+    if (!confirm(`Delete used metal purchase ${p.transactionNumber} (${p.sellerName})? Linked Cash Book entry & unconverted stock item will be removed.`)) {
+      return;
+    }
+    try {
+      setError(null);
+      const res = await fetch(`/api/used-metal/${id}`, { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || "Failed to delete voucher");
+      setSuccessMsg(data.message || `Deleted ${p.transactionNumber}`);
+      fetchPurchases();
+      window.dispatchEvent(new CustomEvent("sj-refresh-data"));
+      setTimeout(() => setSuccessMsg(null), 4000);
+    } catch (err: any) {
+      setError(err.message || "Error deleting voucher");
+    }
+  };
+
   // Summary Metrics
   const totalWeight = purchases.reduce((sum, p) => sum + (p.netWeight || 0), 0);
   const totalAmount = purchases.reduce((sum, p) => sum + (p.finalAgreedCostRupees || 0), 0);
@@ -449,7 +469,7 @@ export default function UsedMetalPage() {
                 <th className="px-4 py-3.5 text-right">Agreed Cost</th>
                 <th className="px-4 py-3.5 text-right">Paid</th>
                 <th className="px-4 py-3.5 text-center">Status</th>
-                <th className="px-4 py-3.5 text-center">Stock Conversion</th>
+                <th className="px-4 py-3.5 text-center">Stock Conversion &amp; Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06]">
@@ -522,20 +542,30 @@ export default function UsedMetalPage() {
                         </span>
                       </td>
                       <td className="px-4 py-3 text-center">
-                        {p.isConvertedToInventory ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-400">
-                            <ShieldCheck className="h-3.5 w-3.5" />
-                            <span>In Showroom</span>
-                          </span>
-                        ) : (
+                        <div className="flex items-center justify-center gap-1.5">
+                          {p.isConvertedToInventory ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-400">
+                              <ShieldCheck className="h-3.5 w-3.5" />
+                              <span>In Showroom</span>
+                            </span>
+                          ) : (
+                            <button
+                              onClick={() => openConvertModal(p)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-gradient-to-r from-luxury-gold-dark to-luxury-gold px-2.5 py-1 text-[11px] font-bold text-black shadow-gold-glow hover:brightness-110 active:scale-95 transition-all btn-3d"
+                            >
+                              <span>Refine / Convert</span>
+                              <ArrowRight className="h-3 w-3" />
+                            </button>
+                          )}
                           <button
-                            onClick={() => openConvertModal(p)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-gradient-to-r from-luxury-gold-dark to-luxury-gold px-2.5 py-1 text-[11px] font-bold text-black shadow-gold-glow hover:brightness-110 active:scale-95 transition-all btn-3d"
+                            type="button"
+                            onClick={() => handleDeletePurchase(p)}
+                            title="Delete used metal entry"
+                            className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-400 hover:bg-rose-600 hover:text-white transition"
                           >
-                            <span>Refine / Convert</span>
-                            <ArrowRight className="h-3 w-3" />
+                            <Trash2 className="h-3.5 w-3.5" />
                           </button>
-                        )}
+                        </div>
                       </td>
                     </tr>
                   );

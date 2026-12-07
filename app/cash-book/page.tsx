@@ -17,6 +17,7 @@ import {
   TrendingUp,
   Receipt,
   FileText,
+  Trash2,
 } from "lucide-react";
 import { TiltCard, AnimatedNumber } from "@/components/Motion";
 import { usePrivacy } from "@/components/PrivacyContext";
@@ -88,7 +89,24 @@ export default function CashBookPage() {
     fetchTransactions();
     const handleRefresh = () => fetchTransactions();
     window.addEventListener("sj-refresh-data", handleRefresh);
-    return () => window.removeEventListener("sj-refresh-data", handleRefresh);
+    const handleDeleteTx = async (t: CashTransaction) => {
+    const amt = (t.amountPaise || 0) / 100;
+    if (!confirm(`Delete Cash Book entry: ${t.purpose} (₹${amt.toLocaleString("en-IN")})?`)) return;
+    try {
+      setError(null);
+      const res = await fetch(`/api/cash-book/${t._id}`, { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || "Failed to delete entry");
+      setSuccessMsg(data.message || "Cash entry deleted");
+      fetchTransactions();
+      window.dispatchEvent(new CustomEvent("sj-refresh-data"));
+      setTimeout(() => setSuccessMsg(null), 3500);
+    } catch (err: any) {
+      setError(err.message || "Failed to delete entry");
+    }
+  };
+
+  return () => window.removeEventListener("sj-refresh-data", handleRefresh);
   }, [fetchTransactions]);
 
   const isSubmittingRef = useRef(false);
@@ -149,6 +167,23 @@ export default function CashBookPage() {
       other_expense: "Other Cash Outflow",
     };
     return labels[cat] || cat;
+  };
+
+  const handleDeleteTx = async (t: CashTransaction) => {
+    const amt = (t.amountPaise || 0) / 100;
+    if (!confirm(`Delete Cash Book entry: ${t.purpose} (₹${amt.toLocaleString("en-IN")})?`)) return;
+    try {
+      setError(null);
+      const res = await fetch(`/api/cash-book/${t._id}`, { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || "Failed to delete entry");
+      setSuccessMsg(data.message || "Cash entry deleted");
+      fetchTransactions();
+      window.dispatchEvent(new CustomEvent("sj-refresh-data"));
+      setTimeout(() => setSuccessMsg(null), 3500);
+    } catch (err: any) {
+      setError(err.message || "Failed to delete entry");
+    }
   };
 
   return (
@@ -347,19 +382,20 @@ export default function CashBookPage() {
                 <th className="px-4 py-3.5">Reference ID</th>
                 <th className="px-4 py-3.5 text-right">Inflow (Jama)</th>
                 <th className="px-4 py-3.5 text-right">Outflow (Kharach)</th>
+                <th className="px-4 py-3.5 text-center">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06]">
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-luxury-muted">
+                  <td colSpan={8} className="py-12 text-center text-luxury-muted">
                     <div className="inline-block h-6 w-6 rounded-full border-2 border-luxury-gold border-t-transparent animate-spin mb-2"></div>
                     <p>Loading cash transactions...</p>
                   </td>
                 </tr>
               ) : transactions.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-luxury-muted">
+                  <td colSpan={8} className="py-12 text-center text-luxury-muted">
                     <p className="font-serif text-sm font-semibold text-white">No cash transactions found</p>
                     <p className="text-[11px] mt-1 text-luxury-muted">Click &apos;Record Cash Entry&apos; to log an expense or cash addition.</p>
                   </td>
@@ -367,7 +403,24 @@ export default function CashBookPage() {
               ) : (
                 transactions.map((t) => {
                   const amt = t.amountPaise / 100;
-                  return (
+                  const handleDeleteTx = async (t: CashTransaction) => {
+    const amt = (t.amountPaise || 0) / 100;
+    if (!confirm(`Delete Cash Book entry: ${t.purpose} (₹${amt.toLocaleString("en-IN")})?`)) return;
+    try {
+      setError(null);
+      const res = await fetch(`/api/cash-book/${t._id}`, { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || "Failed to delete entry");
+      setSuccessMsg(data.message || "Cash entry deleted");
+      fetchTransactions();
+      window.dispatchEvent(new CustomEvent("sj-refresh-data"));
+      setTimeout(() => setSuccessMsg(null), 3500);
+    } catch (err: any) {
+      setError(err.message || "Failed to delete entry");
+    }
+  };
+
+  return (
                     <tr key={t._id} className="hover:bg-white/[0.04] transition-colors">
                       <td className="px-4 py-3 font-medium text-white/90">
                         <p>{new Date(t.date).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</p>
@@ -407,6 +460,17 @@ export default function CashBookPage() {
 
                       <td className="px-4 py-3 text-right font-bold text-red-400 font-mono tabular-nums">
                         {t.transactionType === "debit" ? `-${maskINR(amt)}` : "—"}
+                      </td>
+
+                      <td className="px-4 py-3 text-center">
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteTx(t)}
+                          title="Delete cash entry"
+                          className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-400 hover:bg-rose-600 hover:text-white transition"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
                       </td>
                     </tr>
                   );

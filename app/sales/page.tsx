@@ -26,6 +26,7 @@ import {
   Edit2,
   FileText,
   BookOpen,
+  Trash2,
 } from "lucide-react";
 import { TiltCard, AnimatedNumber } from "@/components/Motion";
 import { usePrivacy } from "@/components/PrivacyContext";
@@ -170,6 +171,25 @@ export default function SalesPage() {
     setCollectSuccessData(null);
     setShowHistoryInCollect(true);
     setIsCollectOpen(true);
+  };
+
+  // Delete Sale entry cleanly (restores inventory, cash & udhari reminders)
+  const handleDeleteSale = async (sale: SaleRecord) => {
+    if (!confirm(`Delete sale entry ${sale.saleNumber} (${sale.itemName})? Linked stock & Cash Book entries will be reversed.`)) {
+      return;
+    }
+    try {
+      setError(null);
+      const res = await fetch(`/api/sales/${sale._id}`, { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || "Failed to delete sale");
+      setSuccessMsg(data.message || `Deleted ${sale.saleNumber}`);
+      fetchSales();
+      window.dispatchEvent(new CustomEvent("sj-refresh-data"));
+      setTimeout(() => setSuccessMsg(null), 4000);
+    } catch (err: any) {
+      setError(err.message || "Error deleting entry");
+    }
   };
 
   // Handle open Edit Profit & Loss Modal
@@ -739,6 +759,16 @@ export default function SalesPage() {
                           >
                             <Edit2 className="h-3 w-3" />
                             <span>Edit P&amp;L</span>
+                          </button>
+
+                          {/* Delete Entry Button */}
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSale(s)}
+                            title="Delete sale entry (restores stock & Cash Book)"
+                            className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-400 hover:bg-rose-600 hover:text-white transition"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
                           </button>
 
                           {/* Open in Udhari Khata if balance > 0 */}

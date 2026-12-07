@@ -4,6 +4,7 @@ import { authenticateRequest, unauthorizedResponse } from "@/lib/api-auth";
 import SaleRecord from "@/models/SaleRecord";
 import CashTransaction from "@/models/CashTransaction";
 import Customer from "@/models/Customer";
+import AuditLog from "@/models/AuditLog";
 
 export const dynamic = "force-dynamic";
 
@@ -177,5 +178,70 @@ export async function POST(
   } catch (error: any) {
     console.error("POST /api/sales/[id]/payment error:", error);
     return NextResponse.json({ error: error.message || "Internal server error" }, { status: 500 });
+  }
+}
+
+export async function DELETE(
+  req: NextRequest,
+  { params }: { params: { id: string } }
+) {
+  try {
+    const sessionUser = await authenticateRequest(req);
+    if (!sessionUser) return unauthorizedResponse();
+
+    await connectToDatabase();
+    const { id } = params;
+    const { searchParams } = new URL(req.url);
+    const idxParam = searchParams.get("index");
+    const index = idxParam !== null ? parseInt(idxParam, 10) : -1;
+
+    const sale = await SaleRecord.findById(id);
+    if (!sale) {
+      return NextResponse.json({ success: false, error: "Sale record not found" }, { status: 404 });
+    }
+
+    if (!sale.payments || isNaN(index) || index < 0 || index >= sale.payments.length) {
+      return NextResponse.json({ success: false, error: "Valid payment installment index is required" }, { status: 400 });
+    }
+
+    const removed = sale.payments[index];
+    const removedAmtPaise = removed.amountPaise || 0;
+    const removedMode = removed.paymentMode || "cash";
+
+    sale.payments.splice(index, 1);
+
+    const newPaidPaise = sale.payments.reduce((sum: number, p: any) => sum + (p.amountPaise || 0), 0);
+    const netTotalPaise = sale.netPayablePaise ?? sale.sellingPricePaise ?? 0;
+    sale.paidAmountPaise = Math.max(0, newPaidPaise);
+    sale.balanceDuePaise = Math.max(0, netTotalPaise - sale.paidAmountPaise);
+    sale.paymentStatus =
+      sale.balanceDuePaise <= 0 ? "paid" : sale.paidAmountPaise > 0 ? "partial" : "unpaid";
+
+    await sale.save();
+
+    if (removedMode === "cash" && sale.saleNumber) {
+      await CashTransaction.findOneAndDelete({
+        referenceId: sale.saleNumber,
+        amountPaise: removedAmtPaise,
+      });
+    }
+
+    await AuditLog.create({
+      action: "SALE_PAYMENT_DELETED",
+      module: "udhari",
+      description: `Deleted ₹${(removedAmtPaise / 100).toLocaleString("en-IN")} installment from ${sale.saleNumber} (${sale.customer?.name || "Customer"})`,
+      performedBy: sessionUser.userId,
+      performedByName: sessionUser.name,
+      timestamp: new Date(),
+    });
+
+    return NextResponse.json({
+      success: true,
+      sale,
+      message: `Removed payment of ₹${(removedAmtPaise / 100).toLocaleString("en-IN")} from ${sale.saleNumber}.`,
+    });
+  } catch (error: any) {
+    console.error("DELETE /api/sales/[id]/payment error:", error);
+    return NextResponse.json({ success: false, error: error.message || "Failed to delete installment" }, { status: 500 });
   }
 }

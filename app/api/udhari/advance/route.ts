@@ -341,3 +341,96 @@ export async function POST(req: NextRequest) {
     );
   }
 }
+
+// DELETE /api/udhari/advance?logId=... OR ?customerId=...
+export async function DELETE(req: NextRequest) {
+  try {
+    const sessionUser = await authenticateRequest(req);
+    if (!sessionUser) return unauthorizedResponse();
+
+    await connectToDatabase();
+    const { searchParams } = new URL(req.url);
+    const logId = (searchParams.get("logId") || "").trim();
+    const customerId = (searchParams.get("customerId") || "").trim();
+
+    if (logId) {
+      const logDoc = await AuditLog.findById(logId);
+      if (!logDoc || !["CUSTOMER_ADVANCE_DEPOSIT", "CUSTOMER_ADVANCE_REFUND"].includes(logDoc.action)) {
+        return NextResponse.json({ success: false, error: "Advance transaction record not found" }, { status: 404 });
+      }
+      const det: any = logDoc.details || {};
+      const last10 = det.last10 || (det.phone || "").replace(/\D/g, "").slice(-10);
+      const addedAmt = det.addedToAdvancePaise ?? det.amountPaise ?? 0;
+
+      const custDoc = await Customer.findOne({
+        $or: [
+          ...(det.customerId ? [{ customerId: det.customerId }] : []),
+          ...(last10 ? [{ mobileNumber: { $regex: `${last10}$` } }] : []),
+        ],
+      });
+
+      if (custDoc && addedAmt > 0) {
+        if (logDoc.action === "CUSTOMER_ADVANCE_DEPOSIT") {
+          custDoc.advanceBalancePaise = Math.max(0, (custDoc.advanceBalancePaise || 0) - addedAmt);
+        } else {
+          custDoc.advanceBalancePaise = (custDoc.advanceBalancePaise || 0) + addedAmt;
+        }
+        await custDoc.save();
+      }
+
+      if (det.paymentMode === "cash" && det.customerId) {
+        await CashTransaction.findOneAndDelete({
+          referenceId: det.customerId,
+          amountPaise: det.amountPaise || addedAmt,
+          category: logDoc.action === "CUSTOMER_ADVANCE_REFUND" ? "cash_withdrawal" : "customer_advance",
+        });
+      }
+
+      await AuditLog.findByIdAndDelete(logId);
+
+      return NextResponse.json({
+        success: true,
+        message: "Advance entry deleted and customer advance balance adjusted.",
+      });
+    }
+
+    if (customerId) {
+      const custDoc = await Customer.findById(customerId);
+      if (!custDoc) {
+        return NextResponse.json({ success: false, error: "Customer not found" }, { status: 404 });
+      }
+
+      const prevBalance = custDoc.advanceBalancePaise || 0;
+      custDoc.advanceBalancePaise = 0;
+      await custDoc.save();
+
+      await CashTransaction.deleteMany({
+        referenceId: custDoc.customerId,
+        category: "customer_advance",
+      });
+      await AuditLog.deleteMany({
+        action: { $in: ["CUSTOMER_ADVANCE_DEPOSIT", "CUSTOMER_ADVANCE_REFUND"] },
+        "details.customerId": custDoc.customerId,
+      });
+
+      await AuditLog.create({
+        action: "CUSTOMER_ADVANCE_CLEARED",
+        module: "udhari",
+        description: `Deleted/cleared advance balance of ₹${(prevBalance / 100).toLocaleString("en-IN")} for ${custDoc.fullName}`,
+        performedBy: sessionUser.userId,
+        performedByName: sessionUser.name,
+        timestamp: new Date(),
+      });
+
+      return NextResponse.json({
+        success: true,
+        message: `Cleared advance balance for ${custDoc.fullName}.`,
+      });
+    }
+
+    return NextResponse.json({ success: false, error: "logId or customerId is required" }, { status: 400 });
+  } catch (error: any) {
+    console.error("DELETE /api/udhari/advance error:", error);
+    return NextResponse.json({ success: false, error: error.message || "Failed to delete advance" }, { status: 500 });
+  }
+}

@@ -6,6 +6,7 @@ import StocktakeLine from "@/models/StocktakeLine";
 import InventoryItem from "@/models/InventoryItem";
 import Category from "@/models/Category";
 import InventoryTransaction from "@/models/InventoryTransaction";
+import AuditLog from "@/models/AuditLog";
 
 export const dynamic = "force-dynamic";
 
@@ -155,5 +156,88 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
   } catch (error: any) {
     console.error("GET /api/inventory/stocktake/[id] error:", error);
     return NextResponse.json({ error: error.message || "Failed to fetch stocktake details" }, { status: 500 });
+  }
+}
+
+export async function DELETE(req: NextRequest, { params }: { params: { id: string } }) {
+  try {
+    const sessionUser = await authenticateRequest(req);
+    if (!sessionUser) return unauthorizedResponse();
+
+    await connectToDatabase();
+    const { id } = params;
+    const { searchParams } = new URL(req.url);
+    const lineId = (searchParams.get("lineId") || "").trim();
+
+    const session = await StocktakeSession.findById(id);
+    if (!session) {
+      return NextResponse.json({ success: false, error: "Stocktake session not found" }, { status: 404 });
+    }
+
+    if (lineId) {
+      const removedLine = await StocktakeLine.findOneAndDelete({ _id: lineId, sessionId: session._id });
+      if (!removedLine) {
+        return NextResponse.json({ success: false, error: "Checklist item not found" }, { status: 404 });
+      }
+
+      const remainingLines = await StocktakeLine.find({ sessionId: session._id });
+      let totalExpItems = 0;
+      let totalExpGross = 0;
+      let totalExpNet = 0;
+      let totalUncounted = 0;
+      let totalCounted = 0;
+      let totalMatched = 0;
+
+      for (const l of remainingLines) {
+        totalExpItems += l.expectedQuantity || 1;
+        totalExpGross += l.expectedGrossWeight || 0;
+        totalExpNet += l.expectedNetWeight || 0;
+        if (l.status === "uncounted") totalUncounted++;
+        else totalCounted++;
+        if (l.status === "matched") totalMatched++;
+      }
+
+      session.metrics.totalExpectedItems = totalExpItems;
+      session.metrics.totalExpectedGrossWeight = Number(totalExpGross.toFixed(3));
+      session.metrics.totalExpectedNetWeight = Number(totalExpNet.toFixed(3));
+      session.metrics.totalUncountedItems = totalUncounted;
+      session.metrics.totalCountedItems = totalCounted;
+      session.metrics.totalMatchedItems = totalMatched;
+      await session.save();
+
+      await AuditLog.create({
+        action: "STOCKTAKE_LINE_DELETED",
+        module: "gold_inventory",
+        description: `Removed "${removedLine.itemName}" (${removedLine.sku}) from audit session ${session.sessionCode}`,
+        performedBy: sessionUser.userId,
+        performedByName: sessionUser.name,
+        timestamp: new Date(),
+      });
+
+      return NextResponse.json({
+        success: true,
+        message: `Removed ${removedLine.itemName} from checklist.`,
+      });
+    }
+
+    await StocktakeLine.deleteMany({ sessionId: session._id });
+    await StocktakeSession.findByIdAndDelete(id);
+
+    await AuditLog.create({
+      action: "STOCKTAKE_SESSION_DELETED",
+      module: "gold_inventory",
+      description: `Deleted monthly stocktake session ${session.sessionCode}`,
+      performedBy: sessionUser.userId,
+      performedByName: sessionUser.name,
+      timestamp: new Date(),
+    });
+
+    return NextResponse.json({
+      success: true,
+      message: `Stocktake audit session ${session.sessionCode} deleted.`,
+    });
+  } catch (error: any) {
+    console.error("DELETE /api/inventory/stocktake/[id] error:", error);
+    return NextResponse.json({ success: false, error: error.message || "Failed to delete" }, { status: 500 });
   }
 }

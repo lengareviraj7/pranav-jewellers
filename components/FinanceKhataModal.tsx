@@ -14,6 +14,7 @@ import {
   CheckCircle2,
   Printer,
   Landmark,
+  Trash2,
 } from "lucide-react";
 import { usePrivacy } from "./PrivacyContext";
 import { calculateLoanLedger, getTodayIST } from "@/lib/mortgage-engine";
@@ -485,6 +486,33 @@ export default function FinanceKhataModal({
     }
   };
 
+  const handleDeletePassbookEntry = async (entry: PassbookEntry) => {
+    const idStr = entry.id || "";
+    const canDeleteLoan = idStr.startsWith("fl_") && !idStr.startsWith("fl_int_");
+    const canDeletePay = idStr.startsWith("fp_");
+    if (!canDeleteLoan && !canDeletePay) return;
+
+    const label = `${entry.title} (₹${entry.amountRupees.toLocaleString("en-IN")})`;
+    if (!confirm(`Delete Gold Finance entry "${label}"? Linked balances & Cash Book will be recalculated.`)) return;
+
+    try {
+      setError(null);
+      const url = canDeleteLoan
+        ? `/api/finance/loans/${idStr.replace("fl_", "")}`
+        : `/api/finance/payments/${idStr.replace("fp_", "")}`;
+      const res = await fetch(url, { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || "Failed to delete entry");
+
+      showToast(data.message || "Entry deleted ✅");
+      await fetchFinanceKhata();
+      if (onDataChanged) onDataChanged();
+      window.dispatchEvent(new CustomEvent("sj-refresh-data"));
+    } catch (err: any) {
+      alert(err.message || "Failed to delete entry");
+    }
+  };
+
   if (!isOpen || !customer || !mounted) return null;
 
   const initials = customer.name
@@ -741,13 +769,25 @@ export default function FinanceKhataModal({
                     )}
                   </div>
 
-                  <div className="col-span-4 text-right">
-                    {entry.type === "got" ? (
-                      <span className="font-mono text-sm sm:text-base font-bold text-emerald-400">
-                        {maskINR(entry.amountRupees)}
-                      </span>
-                    ) : (
-                      <span className="text-neutral-700 font-mono text-xs">—</span>
+                  <div className="col-span-4 text-right flex items-center justify-end gap-2">
+                    <div>
+                      {entry.type === "got" ? (
+                        <span className="font-mono text-sm sm:text-base font-bold text-emerald-400">
+                          {maskINR(entry.amountRupees)}
+                        </span>
+                      ) : (
+                        <span className="text-neutral-700 font-mono text-xs">—</span>
+                      )}
+                    </div>
+                    {((entry.id.startsWith("fl_") && !entry.id.startsWith("fl_int_")) || entry.id.startsWith("fp_")) && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeletePassbookEntry(entry)}
+                        title="Delete this finance entry"
+                        className="rounded-lg border border-rose-500/25 bg-rose-500/10 p-1 text-rose-400 hover:bg-rose-600 hover:text-white transition shrink-0"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
                     )}
                   </div>
                 </div>

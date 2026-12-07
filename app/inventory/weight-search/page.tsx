@@ -14,6 +14,7 @@ import {
   ReceiptText,
   Clock,
   Layers,
+  Trash2,
 } from "lucide-react";
 import { TiltCard, AnimatedNumber, GlassCard } from "@/components/Motion";
 import { usePrivacy } from "@/components/PrivacyContext";
@@ -94,6 +95,22 @@ export default function WeightSearchPage() {
   useEffect(() => {
     handleSearch();
   }, [handleSearch]);
+
+  const handleDeleteItem = async (item: WeightSearchResult) => {
+    if (!confirm(`Archive/Delete inventory item "${item.name}" (${item.sku})?`)) return;
+    try {
+      const res = await fetch(`/api/inventory/items/${item._id}`, { method: "DELETE" });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        alert(json.error || "Failed to delete item");
+        return;
+      }
+      handleSearch();
+      window.dispatchEvent(new CustomEvent("sj-refresh-data"));
+    } catch (e: any) {
+      alert(e.message || "Error deleting item");
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -343,14 +360,24 @@ export default function WeightSearchPage() {
                       {/* Quantity */}
                       <td className="px-4 py-3 text-center font-mono text-white/80">{maskCount(item.quantity, " pc")}</td>
 
-                      {/* Select into Counter Billing Button */}
+                      {/* Select into Counter Billing & Delete */}
                       <td className="px-4 py-3 text-right">
-                        <Link
-                          href={`/sales/billing`}
-                          className="inline-flex items-center gap-1 rounded-lg bg-luxury-gold/20 px-2.5 py-1 text-[11px] font-bold text-luxury-gold-bright border border-luxury-gold/40 hover:bg-luxury-gold hover:text-black transition-all"
-                        >
-                          <ReceiptText className="h-3 w-3" /> Select for Bill
-                        </Link>
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <Link
+                            href={`/sales/billing`}
+                            className="inline-flex items-center gap-1 rounded-lg bg-luxury-gold/20 px-2.5 py-1 text-[11px] font-bold text-luxury-gold-bright border border-luxury-gold/40 hover:bg-luxury-gold hover:text-black transition-all"
+                          >
+                            <ReceiptText className="h-3 w-3" /> Select for Bill
+                          </Link>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteItem(item)}
+                            title="Delete item from stock"
+                            className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-400 hover:bg-rose-600 hover:text-white transition"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );

@@ -3,6 +3,8 @@ import { authenticateRequest, unauthorizedResponse } from "@/lib/api-auth";
 import connectToDatabase from "@/lib/mongodb";
 import FinanceLoan from "@/models/FinanceLoan";
 import FinancePayment from "@/models/FinancePayment";
+import CashTransaction from "@/models/CashTransaction";
+import AuditLog from "@/models/AuditLog";
 import { calculateLoanLedger, getTodayIST } from "@/lib/mortgage-engine";
 
 export async function GET(req: NextRequest, { params }: { params: { id: string } }) {
@@ -70,6 +72,49 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
       },
       calcResult: ledger,
       payments: formattedPayments,
+    });
+  } catch (error: any) {
+    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+  }
+}
+
+export async function DELETE(req: NextRequest, { params }: { params: { id: string } }) {
+  const sessionUser = await authenticateRequest(req);
+  if (!sessionUser) return unauthorizedResponse();
+
+  await connectToDatabase();
+  const { id } = params;
+
+  try {
+    const loan = await FinanceLoan.findById(id);
+    if (!loan) {
+      return NextResponse.json({ success: false, error: "Loan not found" }, { status: 404 });
+    }
+
+    const payments = await FinancePayment.find({ loanId: id }).lean();
+    const refs = [
+      loan.loanNumber,
+      ...payments.map((p: any) => p.receiptNumber).filter(Boolean),
+    ];
+
+    await FinancePayment.deleteMany({ loanId: id });
+    if (refs.length > 0) {
+      await CashTransaction.deleteMany({ referenceId: { $in: refs } });
+    }
+    await FinanceLoan.findByIdAndDelete(id);
+
+    await AuditLog.create({
+      action: "LOAN_DELETED",
+      module: "finance",
+      description: `Deleted Girvi Loan ${loan.loanNumber} (₹${((loan.originalPrincipalPaise || 0) / 100).toLocaleString("en-IN")}) and ${payments.length} receipt(s).`,
+      performedBy: (sessionUser as any).userId || (sessionUser as any).id,
+      performedByName: sessionUser.name,
+      timestamp: new Date(),
+    });
+
+    return NextResponse.json({
+      success: true,
+      message: `Loan ${loan.loanNumber} and its ${payments.length} receipt(s) deleted cleanly.`,
     });
   } catch (error: any) {
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });

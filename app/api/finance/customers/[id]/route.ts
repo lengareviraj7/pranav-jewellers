@@ -4,6 +4,9 @@ import connectToDatabase from "@/lib/mongodb";
 import Customer from "@/models/Customer";
 import FinanceLoan from "@/models/FinanceLoan";
 import FinancePayment from "@/models/FinancePayment";
+import CashTransaction from "@/models/CashTransaction";
+import SaleRecord from "@/models/SaleRecord";
+import AuditLog from "@/models/AuditLog";
 import { calculateLoanLedger, getTodayIST } from "@/lib/mortgage-engine";
 
 export async function GET(req: NextRequest, { params }: { params: { id: string } }) {
@@ -122,6 +125,72 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
       activeLoans,
       closedLoans,
       payments: formattedPayments,
+    });
+  } catch (error: any) {
+    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+  }
+}
+
+export async function DELETE(req: NextRequest, { params }: { params: { id: string } }) {
+  const sessionUser = await authenticateRequest(req);
+  if (!sessionUser) return unauthorizedResponse();
+
+  await connectToDatabase();
+  const { id } = params;
+
+  try {
+    const customer = await Customer.findById(id);
+    if (!customer) {
+      return NextResponse.json({ success: false, error: "Customer not found" }, { status: 404 });
+    }
+
+    // Cascade delete ONLY Gold Finance records for this customer (never touch Udhari/Sales!)
+    const loans = await FinanceLoan.find({ customerId: id }).lean();
+    const loanIds = loans.map((l: any) => l._id);
+    const payments = await FinancePayment.find({
+      $or: [{ customerId: id }, { loanId: { $in: loanIds } }],
+    }).lean();
+
+    const refs = [
+      ...loans.map((l: any) => l.loanNumber),
+      ...payments.map((p: any) => p.receiptNumber),
+    ].filter(Boolean);
+
+    if (loanIds.length > 0 || payments.length > 0) {
+      await FinancePayment.deleteMany({ $or: [{ customerId: id }, { loanId: { $in: loanIds } }] });
+      await FinanceLoan.deleteMany({ customerId: id });
+      if (refs.length > 0) {
+        await CashTransaction.deleteMany({ referenceId: { $in: refs } });
+      }
+    }
+
+    // Check if this customer also exists in Udhari/Sales or holds advance; if so keep Udhari profile intact
+    const last10 = (customer.mobileNumber || "").replace(/\D/g, "").slice(-10);
+    const hasSales = last10
+      ? await SaleRecord.exists({ "customer.phone": { $regex: `${last10}$` } })
+      : false;
+    const hasAdvance = (customer.advanceBalancePaise || 0) > 0;
+    const isUdhariTagged = Array.isArray(customer.modules) && customer.modules.includes("udhari");
+
+    if (hasSales || hasAdvance || isUdhariTagged) {
+      customer.modules = ["udhari"];
+      await customer.save();
+    } else {
+      await Customer.findByIdAndDelete(id);
+    }
+
+    await AuditLog.create({
+      action: "FINANCE_CUSTOMER_DELETED",
+      module: "finance",
+      description: `Deleted Gold Finance profile for ${customer.fullName} (${loans.length} loan(s), ${payments.length} receipt(s)).`,
+      performedBy: (sessionUser as any).userId || (sessionUser as any).id,
+      performedByName: sessionUser.name,
+      timestamp: new Date(),
+    });
+
+    return NextResponse.json({
+      success: true,
+      message: `Gold Finance profile and ${loans.length} loan(s) removed for ${customer.fullName}.`,
     });
   } catch (error: any) {
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });

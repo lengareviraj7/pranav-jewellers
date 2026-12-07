@@ -18,6 +18,7 @@ import {
   Download,
   AlertCircle,
   FileCheck,
+  Trash2,
 } from "lucide-react";
 import { TiltCard, AnimatedNumber } from "@/components/Motion";
 import { usePrivacy } from "@/components/PrivacyContext";
@@ -249,6 +250,22 @@ export default function MonthlyStockCheckingPage() {
       setMessage({ type: "error", text: err.message || "Failed to reset checks" });
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleDeleteLine = async (line: StocktakeLine) => {
+    if (!session) return;
+    if (!confirm(`Remove "${line.itemName}" (${line.sku}) from this stocktake checklist?`)) return;
+    try {
+      const res = await fetch(`/api/inventory/stocktake/${session._id}?lineId=${line._id}`, {
+        method: "DELETE",
+      });
+      const json = await res.json();
+      if (!json.success) throw new Error(json.error || "Failed to remove item");
+      setMessage({ type: "success", text: json.message || "Removed item from checklist." });
+      fetchStocktakeData();
+    } catch (err: any) {
+      setMessage({ type: "error", text: err.message || "Error removing item" });
     }
   };
 
@@ -1054,6 +1071,16 @@ export default function MonthlyStockCheckingPage() {
                             className="rounded-lg p-1 text-luxury-muted hover:bg-white/[0.08] hover:text-luxury-gold transition-colors"
                           >
                             <Scale className="h-3.5 w-3.5" />
+                          </button>
+
+                          {/* Delete Checklist Entry Button */}
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteLine(line)}
+                            title="Delete item from audit checklist"
+                            className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1 text-rose-400 hover:bg-rose-600 hover:text-white transition"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         </div>
                       </td>

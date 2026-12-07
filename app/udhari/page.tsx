@@ -26,6 +26,7 @@ import {
   Wallet,
   Undo2,
   Gem,
+  Trash2,
 } from "lucide-react";
 import { TiltCard, AnimatedNumber } from "@/components/Motion";
 import { usePrivacy } from "@/components/PrivacyContext";
@@ -473,6 +474,44 @@ export default function UdhariPage() {
     setIsHistoryOpen(true);
   };
 
+  const handleDeleteUdhariSale = async (sale: SaleRecord) => {
+    if (!confirm(`Delete Udhari entry ${sale.saleNumber} (${sale.customer.name} • ${sale.itemName})? Linked reminders, stock & cash entries will be cleaned up.`)) {
+      return;
+    }
+    try {
+      setError(null);
+      const res = await fetch(`/api/sales/${sale._id}`, { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || "Failed to delete Udhari entry");
+      setSuccessMsg(data.message || `Deleted ${sale.saleNumber}`);
+      fetchUdhari();
+      window.dispatchEvent(new CustomEvent("sj-refresh-data"));
+      setTimeout(() => setSuccessMsg(null), 4000);
+    } catch (err: any) {
+      setError(err.message || "Error deleting entry");
+    }
+  };
+
+  const handleDeleteAdvanceCustomer = async (ac: AdvanceCustomerRecord) => {
+    if (!confirm(`Delete/Clear ₹${ac.advanceBalanceRupees.toLocaleString("en-IN")} advance balance for ${ac.fullName}? Linked advance cash entries will be removed.`)) {
+      return;
+    }
+    try {
+      setError(null);
+      const res = await fetch(`/api/udhari/advance?customerId=${encodeURIComponent(ac._id)}`, {
+        method: "DELETE",
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || "Failed to delete advance balance");
+      setSuccessMsg(data.message || `Cleared advance for ${ac.fullName}`);
+      fetchUdhari();
+      window.dispatchEvent(new CustomEvent("sj-refresh-data"));
+      setTimeout(() => setSuccessMsg(null), 4000);
+    } catch (err: any) {
+      setError(err.message || "Error deleting advance");
+    }
+  };
+
   // Submit Collect Payment
   const handleCollectSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -882,6 +921,14 @@ export default function UdhariPage() {
                           >
                             <History className="h-3.5 w-3.5" />
                           </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteAdvanceCustomer(ac)}
+                            className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-400 hover:bg-rose-600 hover:text-white transition"
+                            title="Delete/Clear advance entry"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -1080,6 +1127,16 @@ export default function UdhariPage() {
                             title="View customer lifetime account statement"
                           >
                             <History className="h-4 w-4" />
+                          </button>
+
+                          {/* Delete Udhari Entry */}
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteUdhariSale(s)}
+                            className="flex items-center justify-center rounded-xl border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-400 hover:bg-rose-600 hover:text-white transition"
+                            title="Delete Udhari entry"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         </div>
                       </td>
