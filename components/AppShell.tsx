@@ -15,7 +15,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [quickActionOpen, setQuickActionOpen] = useState(false);
   const [quickActionInitialTab, setQuickActionInitialTab] = useState<
-    "gold_stock" | "silver_stock" | "used_purchase" | "finance_client" | "finance_payment"
+    "gold_stock" | "silver_stock" | "used_purchase"
   >("gold_stock");
 
   const isLoginPage = pathname === "/login";

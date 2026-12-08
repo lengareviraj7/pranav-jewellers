@@ -6,7 +6,6 @@ import {
   Coins,
   Gem,
   RefreshCw,
-  Landmark,
   AlertTriangle,
   ArrowUpRight,
   Sparkles,
@@ -39,15 +38,6 @@ interface DashboardStats {
     silverNetWeight: number;
     totalCostRupees: number;
   };
-  finance: {
-    activeClients: number;
-    activeLoansCount: number;
-    originalPrincipalRupees: number;
-    outstandingPrincipalRupees: number;
-    accruedInterestRupees: number;
-    totalDueRupees: number;
-    overdueCount: number;
-  };
   counter?: {
     cashInHandRupees: number;
     totalProfitRupees: number;
@@ -57,7 +47,7 @@ interface DashboardStats {
   };
   recentActivities: Array<{
     id: string;
-    type: "inventory" | "used_purchase" | "finance_payment" | "sale";
+    type: "inventory" | "used_purchase" | "sale";
     metalType: string;
     title: string;
     subtitle: string;
@@ -209,7 +199,7 @@ export default function DashboardPage() {
             Executive Dashboard
           </h1>
           <p className="mt-1 text-[12px] text-luxury-muted max-w-lg">
-            Real-time showroom metals, scrap acquisition ledger &amp; gold finance portfolio.
+            Real-time showroom metals, scrap acquisition &amp; sales ledger overview.
           </p>
         </div>
         <button
@@ -230,18 +220,18 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* ── KPI Row 1: Metals + Finance ── */}
+      {/* ── KPI Row 1: Showroom Metals ── */}
       <section>
         <div className="mb-3.5 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <div className="h-3.5 w-1 rounded-full bg-luxury-gold shadow-[0_0_8px_rgba(201,168,76,0.8)]" />
             <h2 className="font-serif text-[11px] font-bold uppercase tracking-widest text-luxury-gold-champagne">
-              Showroom Metals &amp; Finance Portfolio
+              Showroom Metals Portfolio
             </h2>
           </div>
           <span className="text-[10px] text-luxury-muted">Live Inventory</span>
         </div>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
           <KpiCard
             delay={0}
             accent="gold"
@@ -298,18 +288,6 @@ export default function DashboardPage() {
             linkLabel="Open Used Metal"
             icon={RefreshCw}
             iconBg="bg-luxury-gold/15 border border-luxury-gold/30 text-luxury-gold"
-          />
-          <KpiCard
-            delay={3}
-            accent="amber"
-            label="Finance Outstanding"
-            value={<AnimatedNumber value={stats?.finance.totalDueRupees || 0} prefix="₹" />}
-            sub={`Principal: ${maskINR(stats?.finance.outstandingPrincipalRupees || 0)}`}
-            subRight={<span className="text-amber-400">+{maskINR(stats?.finance.accruedInterestRupees || 0)} int</span>}
-            link="/finance"
-            linkLabel={`${maskCount(stats?.finance.activeLoansCount || 0)} Active Loans`}
-            icon={Landmark}
-            iconBg="bg-amber-500/15 border border-amber-500/30 text-amber-400"
           />
         </div>
       </section>
@@ -372,31 +350,6 @@ export default function DashboardPage() {
         </div>
       </section>
 
-      {/* ── Overdue Alert Banner ── */}
-      {(stats?.finance.overdueCount || 0) > 0 && (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl border border-amber-500/40 bg-amber-950/40 p-4 shadow-luxury backdrop-blur-md animate-slideDown">
-          <div className="flex items-start gap-3">
-            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-300 shadow-luxury">
-              <AlertTriangle className="h-4.5 w-4.5" />
-            </div>
-            <div>
-              <p className="text-[13px] font-bold text-amber-200">
-                Action Required — {maskCount(stats?.finance.overdueCount)} Finance Accounts Past Maturity
-              </p>
-              <p className="mt-0.5 text-[11px] text-amber-300/80">
-                Review overdue client pledges and calculate updated compound dues.
-              </p>
-            </div>
-          </div>
-          <Link
-            href="/finance?status=overdue"
-            className="shrink-0 rounded-xl bg-amber-500 px-4 py-2 text-[12px] font-bold text-black shadow-luxury hover:bg-amber-400 transition-colors btn-3d"
-          >
-            View Overdue
-          </Link>
-        </div>
-      )}
-
       {/* ── Bottom: Quick Links + Live Activity ── */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
 
@@ -420,7 +373,6 @@ export default function DashboardPage() {
               { href: "/cash-book", icon: Wallet, label: "Cash Book", desc: "Daily Jama & Kharach (Rojmel)" },
               { href: "/profit-loss", icon: TrendingUp, label: "Profit & Loss", desc: "Realized showroom margins" },
               { href: "/used-metal", icon: RefreshCw, label: "Used Metal", desc: "Exchange & scrap purchases" },
-              { href: "/finance", icon: Landmark, label: "Gold Finance", desc: "Khata Book mortgage v2" },
             ].map((item, i) => {
               const Icon = item.icon;
               return (
@@ -470,7 +422,6 @@ export default function DashboardPage() {
                   sale: ShoppingBag,
                   inventory: Coins,
                   used_purchase: RefreshCw,
-                  finance_payment: Landmark,
                 };
                 const ActIcon = icons[act.type] || Coins;
                 return (

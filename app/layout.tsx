@@ -21,7 +21,7 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   title: "SIDHESHWAR JEWELLERS — Sarafa ERP",
   description:
-    "Gold Stock, Silver Stock, Used Metal Purchases, Sales Ledger, Cash Book & Gold Mortgage Finance — Complete Jewellery Shop ERP.",
+    "Gold Stock, Silver Stock, Used Metal Purchases, Sales Ledger, Udhari Khata & Cash Book — Complete Jewellery Shop ERP.",
   icons: {
     icon: "/favicon.ico",
   },

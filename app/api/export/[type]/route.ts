@@ -6,14 +6,20 @@ import InventoryTransaction from "@/models/InventoryTransaction";
 import SaleRecord from "@/models/SaleRecord";
 import CashTransaction from "@/models/CashTransaction";
 import UsedMetalPurchase from "@/models/UsedMetalPurchase";
-import FinanceLoan from "@/models/FinanceLoan";
-import FinancePayment from "@/models/FinancePayment";
 import StocktakeSession from "@/models/StocktakeSession";
 import StocktakeLine from "@/models/StocktakeLine";
 import Customer from "@/models/Customer";
 import AppSettings from "@/models/AppSettings";
-import { calculateLoanLedger, getTodayIST } from "@/lib/mortgage-engine";
 import * as XLSX from "xlsx";
+
+function getTodayIST(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
 
 export const dynamic = "force-dynamic";
 
@@ -260,85 +266,6 @@ export async function GET(req: NextRequest, { params }: { params: { type: string
         "Payment Status": (p.paymentStatus || "").toUpperCase(),
         "Converted to Stock": p.isConvertedToInventory ? "YES" : "NO",
       }));
-    } else if (type === "finance-loans") {
-      sheetName = "Gold Finance Portfolio";
-      filename = `sidheshwar_gold_finance_loans_${todayStr}.xlsx`;
-
-      const loans = await FinanceLoan.find()
-        .populate("customerId", "fullName mobileNumber customerId")
-        .sort({ createdAt: -1 })
-        .lean();
-
-      const loanIds = loans.map((l: any) => l._id);
-      const loanPays = await FinancePayment.find({ loanId: { $in: loanIds } })
-        .sort({ paymentDate: 1, createdAt: 1 })
-        .lean();
-      const payMap = new Map<string, any[]>();
-      for (const p of loanPays) {
-        const k = (p as any).loanId.toString();
-        if (!payMap.has(k)) payMap.set(k, []);
-        payMap.get(k)!.push(p);
-      }
-
-      rows = loans.map((l: any) => {
-        const c = l.customerId as any;
-        const ledger = calculateLoanLedger({
-          mortgageDate: l.mortgageDate,
-          originalPrincipalRupees: (l.originalPrincipalPaise || 0) / 100,
-          asOfDate: todayStr,
-          monthlyRate: l.monthlyRate || 2,
-          interestMode: l.interestMode || "yearly_compound",
-          payments: payMap.get(l._id.toString()) || [],
-        });
-        const isClosed = l.status === "closed";
-
-        return {
-          "Loan No": l.loanNumber || "",
-          "Customer ID": c?.customerId || "",
-          "Customer Name": c?.fullName || "",
-          "Mobile": c?.mobileNumber || "",
-          "Mortgage Date": l.mortgageDate || "",
-          "Due Date": l.dueDate || "",
-          "Pledged Net Wt (g)": l.totalPledgedNetWeight || 0,
-          "Monthly Rate (%)": l.monthlyRate || 0,
-          "Interest Mode": (l.interestMode || "simple").toUpperCase(),
-          "Original Principal (INR)": ledger.originalPrincipalRupees,
-          "Total Interest Accrued (INR)": ledger.totalAccruedInterestRupees,
-          "Outstanding Principal (INR)": isClosed ? 0 : ledger.outstandingPrincipalRupees,
-          "Unpaid Interest (INR)": isClosed ? 0 : ledger.unpaidInterestRupees,
-          "Total Due (INR)": isClosed ? 0 : ledger.totalDueRupees,
-          "Total Repaid (INR)": ledger.totalPaidRupees,
-          "Loan Status": (l.status || "active").toUpperCase(),
-        };
-      });
-    } else if (type === "finance-payments") {
-      sheetName = "Finance Receipts";
-      filename = `sidheshwar_finance_payments_${todayStr}.xlsx`;
-
-      const payments = await FinancePayment.find()
-        .populate("customerId", "fullName mobileNumber customerId")
-        .populate("loanId", "loanNumber")
-        .sort({ paymentDate: -1, createdAt: -1 })
-        .lean();
-
-      rows = payments.map((p: any) => {
-        const c = p.customerId as any;
-        const l = p.loanId as any;
-        return {
-          "Receipt No": p.receiptNumber || "",
-          "Loan No": l?.loanNumber || "",
-          "Customer Name": c?.fullName || "",
-          "Mobile": c?.mobileNumber || "",
-          "Payment Date": p.paymentDate || "",
-          "Total Amount Paid (INR)": (p.totalAmountPaise || 0) / 100,
-          "Applied to Principal (INR)": (p.principalAppliedPaise || 0) / 100,
-          "Applied to Interest (INR)": (p.interestAppliedPaise || 0) / 100,
-          "Remaining Principal (INR)": (p.newOutstandingPrincipalPaise || 0) / 100,
-          "Payment Method": (p.paymentMethod || "Cash").toUpperCase(),
-          "Reference ID": p.referenceTransactionId || "-",
-          "Notes": p.notes || "-",
-        };
-      });
     } else if (type === "stocktake" || type === "monthly-stock") {
       sheetName = "Stock Audit Checklist";
       filename = `sidheshwar_stock_audit_${todayStr}.xlsx`;

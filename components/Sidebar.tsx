@@ -8,7 +8,6 @@ import {
   Coins,
   Gem,
   RefreshCw,
-  Landmark,
   Settings,
   X,
   Sparkles,
@@ -36,7 +35,6 @@ const navigationItems = [
   { name: "Cash Book", href: "/cash-book", icon: Wallet, tag: "Rojmel" },
   { name: "Profit & Loss", href: "/profit-loss", icon: TrendingUp },
   { name: "Used Metal", href: "/used-metal", icon: RefreshCw },
-  { name: "Gold Finance", href: "/finance", icon: Landmark, badge: "Khata Book" },
   { name: "Settings", href: "/settings", icon: Settings },
 ];
 

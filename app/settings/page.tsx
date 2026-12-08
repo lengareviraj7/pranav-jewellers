@@ -123,7 +123,7 @@ export default function SettingsPage() {
       const data = await res.json();
       if (!res.ok || !data.success) throw new Error(data.error || "Failed to update settings");
 
-      setSuccessMsg("Shop profile & finance defaults saved!");
+      setSuccessMsg("Shop profile & settings saved!");
       setTimeout(() => setSuccessMsg(null), 3000);
     } catch (err: any) {
       setError(err.message);
@@ -304,7 +304,7 @@ export default function SettingsPage() {
           <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
             <div>
               <h3 className="font-serif text-base font-bold text-white">Shop Profile &amp; Settings</h3>
-              <p className="text-xs text-luxury-muted">Receipt letterhead and mortgage default rates</p>
+              <p className="text-xs text-luxury-muted">Receipt letterhead and showroom contact details</p>
             </div>
             <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-white/[0.06] text-luxury-gold border border-white/[0.1]">
               <Building className="h-4 w-4" />
@@ -355,34 +355,14 @@ export default function SettingsPage() {
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-luxury-muted mb-1">
-                  Default Finance Rate (%/mo)
-                </label>
-                <input
-                  type="number"
-                  step="0.1"
-                  value={shopSettings.defaultMonthlyInterestRate}
-                  onChange={(e) =>
-                    setShopSettings({
-                      ...shopSettings,
-                      defaultMonthlyInterestRate: Number(e.target.value),
-                    })
-                  }
-                  className="w-full rounded-xl border border-white/[0.12] bg-luxury-obsidian/70 px-3 py-2 text-xs text-white focus:border-luxury-gold focus:ring-1 focus:ring-luxury-gold focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-luxury-muted mb-1">Timezone</label>
-                <input
-                  type="text"
-                  disabled
-                  value={shopSettings.timezone}
-                  className="w-full rounded-xl border border-white/[0.08] bg-luxury-obsidian/40 px-3 py-2 text-xs text-luxury-muted"
-                />
-              </div>
+            <div>
+              <label className="block text-xs font-semibold text-luxury-muted mb-1">Timezone</label>
+              <input
+                type="text"
+                disabled
+                value={shopSettings.timezone}
+                className="w-full rounded-xl border border-white/[0.08] bg-luxury-obsidian/40 px-3 py-2 text-xs text-luxury-muted"
+              />
             </div>
 
             <div className="flex justify-end pt-2">
@@ -481,18 +461,6 @@ export default function SettingsPage() {
               <p className="text-[11px] text-luxury-muted mt-0.5">Customer exchange vouchers</p>
             </div>
             <Download className="h-4 w-4 text-luxury-gold" />
-          </a>
-
-          <a
-            href="/api/export/finance-loans"
-            download
-            className="flex items-center justify-between rounded-xl border border-white/[0.08] bg-white/[0.02] p-4 hover:border-amber-500/50 hover:bg-white/[0.06] transition-all"
-          >
-            <div>
-              <p className="font-bold text-xs text-white">Finance Portfolio (Excel)</p>
-              <p className="text-[11px] text-luxury-muted mt-0.5">Loans, dues &amp; pledged items</p>
-            </div>
-            <Download className="h-4 w-4 text-amber-400" />
           </a>
 
           <a

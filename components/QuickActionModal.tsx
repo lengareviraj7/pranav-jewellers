@@ -1,11 +1,11 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import { X, Coins, Gem, RefreshCw, UserPlus, CreditCard, Check, AlertCircle } from "lucide-react";
+import { X, Coins, Gem, RefreshCw, Check, AlertCircle } from "lucide-react";
 
 interface QuickActionModalProps {
   isOpen: boolean;
-  initialTab?: "gold_stock" | "silver_stock" | "used_purchase" | "finance_client" | "finance_payment";
+  initialTab?: "gold_stock" | "silver_stock" | "used_purchase";
   onClose: () => void;
   onSuccess: () => void;
 }
@@ -25,8 +25,6 @@ export default function QuickActionModal({
   // Categories for dropdowns
   const [goldCategories, setGoldCategories] = useState<any[]>([]);
   const [silverCategories, setSilverCategories] = useState<any[]>([]);
-  const [customers, setCustomers] = useState<any[]>([]);
-  const [loans, setLoans] = useState<any[]>([]);
 
   // Form states
   const [goldForm, setGoldForm] = useState({
@@ -74,27 +72,6 @@ export default function QuickActionModal({
     notes: "",
   });
 
-  const [clientForm, setClientForm] = useState({
-    fullName: "",
-    mobileNumber: "",
-    secondaryPhone: "",
-    address: "",
-    identificationType: "aadhar",
-    identificationNumber: "",
-    notes: "",
-  });
-
-  const [paymentForm, setPaymentForm] = useState({
-    loanId: "",
-    paymentDate: new Date().toISOString().split("T")[0],
-    totalAmountRupees: "",
-    principalAppliedRupees: "",
-    interestAppliedRupees: "",
-    paymentMethod: "cash",
-    referenceTransactionId: "",
-    notes: "",
-  });
-
   useEffect(() => {
     setActiveTab(initialTab);
     setError(null);
@@ -111,14 +88,6 @@ export default function QuickActionModal({
     fetch("/api/inventory/categories?metalType=silver")
       .then((r) => r.json())
       .then((d) => d.success && setSilverCategories(d.categories));
-
-    fetch("/api/finance/customers")
-      .then((r) => r.json())
-      .then((d) => d.success && setCustomers(d.customers));
-
-    fetch("/api/finance/loans?status=active")
-      .then((r) => r.json())
-      .then((d) => d.success && setLoans(d.loans));
   }, [isOpen]);
 
   if (!isOpen) return null;
@@ -240,58 +209,6 @@ export default function QuickActionModal({
     }
   };
 
-  const handleClientSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (isSubmittingRef.current || loading) return;
-    isSubmittingRef.current = true;
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch("/api/finance/customers", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(clientForm),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) throw new Error(data.error || "Failed to create customer");
-
-      setSuccessMsg(`Customer "${data.customer.fullName}" (${data.customer.customerId}) registered!`);
-      onSuccess();
-      setTimeout(() => onClose(), 1200);
-    } catch (err: any) {
-      setError(err.message);
-    } finally {
-      isSubmittingRef.current = false;
-      setLoading(false);
-    }
-  };
-
-  const handlePaymentSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (isSubmittingRef.current || loading) return;
-    isSubmittingRef.current = true;
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch("/api/finance/payments", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(paymentForm),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) throw new Error(data.error || "Failed to record payment");
-
-      setSuccessMsg(`Payment of ₹${paymentForm.totalAmountRupees} recorded!`);
-      onSuccess();
-      setTimeout(() => onClose(), 1200);
-    } catch (err: any) {
-      setError(err.message);
-    } finally {
-      isSubmittingRef.current = false;
-      setLoading(false);
-    }
-  };
-
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-md overflow-y-auto modal-backdrop">
       <div className="relative w-full max-w-2xl rounded-2xl border border-white/[0.12] bg-luxury-graphite text-white shadow-2xl overflow-hidden my-auto max-h-[92dvh] flex flex-col modal-content">
@@ -345,30 +262,6 @@ export default function QuickActionModal({
           >
             <RefreshCw className="h-4 w-4" />
             <span>Used Metal</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab("finance_client")}
-            className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-all duration-200 shrink-0 ${
-              activeTab === "finance_client"
-                ? "bg-luxury-gold text-black shadow-gold-glow font-bold border border-luxury-gold-bright"
-                : "text-luxury-muted hover:bg-white/[0.06] hover:text-white"
-            }`}
-          >
-            <UserPlus className="h-4 w-4" />
-            <span>Add Client</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab("finance_payment")}
-            className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-all duration-200 shrink-0 ${
-              activeTab === "finance_payment"
-                ? "bg-luxury-gold text-black shadow-gold-glow font-bold border border-luxury-gold-bright"
-                : "text-luxury-muted hover:bg-white/[0.06] hover:text-white"
-            }`}
-          >
-            <CreditCard className="h-4 w-4 text-luxury-gold" />
-            <span>Record Payment</span>
           </button>
         </div>
 
@@ -864,240 +757,6 @@ export default function QuickActionModal({
                 className="rounded-xl bg-gradient-to-r from-luxury-gold-dark via-luxury-gold to-luxury-gold-dark px-5 py-2 text-xs font-semibold text-white shadow-luxury hover:brightness-105 active:scale-95 transition disabled:opacity-50"
               >
                 {loading ? "Recording..." : "Record Purchase"}
-              </button>
-            </div>
-          </form>
-        )}
-
-        {/* Tab 4: Finance Client Form */}
-        {activeTab === "finance_client" && (
-          <form onSubmit={handleClientSubmit} className="p-4 sm:p-6 space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-luxury-charcoal mb-1">Customer Full Name *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. Ramesh Patil"
-                  value={clientForm.fullName}
-                  onChange={(e) => setClientForm({ ...clientForm, fullName: e.target.value })}
-                  className="w-full rounded-xl border border-luxury-beige px-3 py-2 text-xs focus:border-luxury-gold focus:ring-1 focus:ring-luxury-gold focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-luxury-charcoal mb-1">Mobile Number *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="10-digit mobile"
-                  value={clientForm.mobileNumber}
-                  onChange={(e) => setClientForm({ ...clientForm, mobileNumber: e.target.value })}
-                  className="w-full rounded-xl border border-luxury-beige px-3 py-2 text-xs focus:border-luxury-gold focus:ring-1 focus:ring-luxury-gold focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-luxury-charcoal mb-1">ID Proof Type</label>
-                <select
-                  value={clientForm.identificationType}
-                  onChange={(e) => setClientForm({ ...clientForm, identificationType: e.target.value as any })}
-                  className="w-full rounded-xl border border-luxury-beige px-3 py-2 text-xs focus:border-luxury-gold focus:ring-1 focus:ring-luxury-gold focus:outline-none"
-                >
-                  <option value="aadhar">Aadhaar Card</option>
-                  <option value="pan">PAN Card</option>
-                  <option value="voter_id">Voter ID</option>
-                  <option value="other">Other</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-luxury-charcoal mb-1">ID Number (Optional)</label>
-                <input
-                  type="text"
-                  placeholder="e.g. XXXX-XXXX-1234"
-                  value={clientForm.identificationNumber}
-                  onChange={(e) => setClientForm({ ...clientForm, identificationNumber: e.target.value })}
-                  className="w-full rounded-xl border border-luxury-beige px-3 py-2 text-xs focus:border-luxury-gold focus:ring-1 focus:ring-luxury-gold focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-luxury-charcoal mb-1">Address</label>
-              <textarea
-                rows={2}
-                placeholder="Residential address"
-                value={clientForm.address}
-                onChange={(e) => setClientForm({ ...clientForm, address: e.target.value })}
-                className="w-full rounded-xl border border-luxury-beige px-3 py-2 text-xs focus:border-luxury-gold focus:ring-1 focus:ring-luxury-gold focus:outline-none"
-              />
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={onClose}
-                className="rounded-xl border border-luxury-beige px-4 py-2 text-xs font-semibold text-luxury-charcoal hover:bg-luxury-ivory"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={loading}
-                className="rounded-xl bg-gradient-to-r from-luxury-gold-dark via-luxury-gold to-luxury-gold-dark px-5 py-2 text-xs font-semibold text-white shadow-luxury hover:brightness-105 active:scale-95 transition disabled:opacity-50"
-              >
-                {loading ? "Creating..." : "Register Client"}
-              </button>
-            </div>
-          </form>
-        )}
-
-        {/* Tab 5: Record Finance Payment */}
-        {activeTab === "finance_payment" && (
-          <form onSubmit={handlePaymentSubmit} className="p-4 sm:p-6 space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-luxury-charcoal mb-1">Select Active Loan *</label>
-              <select
-                required
-                value={paymentForm.loanId}
-                onChange={(e) => {
-                  const lId = e.target.value;
-                  const selectedLoan = loans.find((l) => (l.id || l._id) === lId);
-                  setPaymentForm({
-                    ...paymentForm,
-                    loanId: lId,
-                    totalAmountRupees: selectedLoan ? String(selectedLoan.accruedInterestRupees || "") : "",
-                    interestAppliedRupees: selectedLoan ? String(selectedLoan.accruedInterestRupees || "") : "",
-                    principalAppliedRupees: "0",
-                  });
-                }}
-                className="w-full rounded-xl border border-luxury-beige px-3 py-2 text-xs focus:border-luxury-gold focus:ring-1 focus:ring-luxury-gold focus:outline-none"
-              >
-                <option value="">Select an active loan...</option>
-                {loans.map((l) => (
-                  <option key={l.id || l._id} value={l.id || l._id}>
-                    {l.loanNumber} — {l.customerId?.fullName || "Client"} (Principal: ₹{l.currentOutstandingPrincipalRupees?.toLocaleString("en-IN")})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-luxury-charcoal mb-1">Total Received (₹) *</label>
-                <input
-                  type="number"
-                  step="any"
-                  required
-                  value={paymentForm.totalAmountRupees}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    const n = parseFloat(val) || 0;
-                    const selectedLoan = loans.find((l) => (l.id || l._id) === paymentForm.loanId);
-                    const unpaidInt = selectedLoan ? (selectedLoan.accruedInterestRupees || 0) : 0;
-                    const remPrin = selectedLoan ? (selectedLoan.currentOutstandingPrincipalRupees ?? selectedLoan.originalPrincipalRupees ?? 0) : n;
-                    const intApplied = Math.min(Math.max(0, n), unpaidInt);
-                    const prinApplied = Math.min(Math.max(0, n - intApplied), remPrin);
-                    setPaymentForm({
-                      ...paymentForm,
-                      totalAmountRupees: val,
-                      interestAppliedRupees: String(Math.round(intApplied * 100) / 100),
-                      principalAppliedRupees: String(Math.round(prinApplied * 100) / 100),
-                    });
-                  }}
-                  className="w-full rounded-xl border border-luxury-beige px-3 py-2 text-xs focus:border-luxury-gold focus:ring-1 focus:ring-luxury-gold focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-luxury-charcoal mb-1">Interest Applied (₹)</label>
-                <input
-                  type="number"
-                  step="any"
-                  value={paymentForm.interestAppliedRupees}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    const selectedLoan = loans.find((l) => (l.id || l._id) === paymentForm.loanId);
-                    const unpaidInt = selectedLoan ? (selectedLoan.accruedInterestRupees || 0) : 0;
-                    const parsedInt = Math.max(0, Math.min(parseFloat(val) || 0, unpaidInt));
-                    const curPrin = parsedInt < unpaidInt ? 0 : (parseFloat(paymentForm.principalAppliedRupees) || 0);
-                    setPaymentForm({
-                      ...paymentForm,
-                      interestAppliedRupees: val,
-                      principalAppliedRupees: String(curPrin),
-                      totalAmountRupees: String(Math.round((parsedInt + curPrin) * 100) / 100),
-                    });
-                  }}
-                  className="w-full rounded-xl border border-luxury-beige px-3 py-2 text-xs focus:border-luxury-gold focus:ring-1 focus:ring-luxury-gold focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-luxury-charcoal mb-1">Principal Applied (₹)</label>
-                <input
-                  type="number"
-                  step="any"
-                  value={paymentForm.principalAppliedRupees}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    const selectedLoan = loans.find((l) => (l.id || l._id) === paymentForm.loanId);
-                    const unpaidInt = selectedLoan ? (selectedLoan.accruedInterestRupees || 0) : 0;
-                    const remPrin = selectedLoan ? (selectedLoan.currentOutstandingPrincipalRupees ?? selectedLoan.originalPrincipalRupees ?? 0) : 0;
-                    const parsedPrin = Math.max(0, Math.min(parseFloat(val) || 0, remPrin));
-                    const reqInt = parsedPrin > 0 ? unpaidInt : (parseFloat(paymentForm.interestAppliedRupees) || 0);
-                    setPaymentForm({
-                      ...paymentForm,
-                      principalAppliedRupees: val,
-                      interestAppliedRupees: String(Math.round(reqInt * 100) / 100),
-                      totalAmountRupees: String(Math.round((reqInt + parsedPrin) * 100) / 100),
-                    });
-                  }}
-                  className="w-full rounded-xl border border-luxury-beige px-3 py-2 text-xs focus:border-luxury-gold focus:ring-1 focus:ring-luxury-gold focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-luxury-charcoal mb-1">Payment Method</label>
-                <select
-                  value={paymentForm.paymentMethod}
-                  onChange={(e) => setPaymentForm({ ...paymentForm, paymentMethod: e.target.value as any })}
-                  className="w-full rounded-xl border border-luxury-beige px-3 py-2 text-xs focus:border-luxury-gold focus:ring-1 focus:ring-luxury-gold focus:outline-none"
-                >
-                  <option value="cash">Cash</option>
-                  <option value="upi">UPI</option>
-                  <option value="bank_transfer">Bank Transfer</option>
-                  <option value="cheque">Cheque</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-luxury-charcoal mb-1">Payment Date</label>
-                <input
-                  type="date"
-                  value={paymentForm.paymentDate}
-                  onChange={(e) => setPaymentForm({ ...paymentForm, paymentDate: e.target.value })}
-                  className="w-full rounded-xl border border-luxury-beige px-3 py-2 text-xs focus:border-luxury-gold focus:ring-1 focus:ring-luxury-gold focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={onClose}
-                className="rounded-xl border border-luxury-beige px-4 py-2 text-xs font-semibold text-luxury-charcoal hover:bg-luxury-ivory"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={loading}
-                className="rounded-xl bg-gradient-to-r from-luxury-gold-dark via-luxury-gold to-luxury-gold-dark px-5 py-2 text-xs font-semibold text-white shadow-luxury hover:brightness-105 active:scale-95 transition disabled:opacity-50"
-              >
-                {loading ? "Recording..." : "Record Payment & Print Receipt"}
               </button>
             </div>
           </form>
