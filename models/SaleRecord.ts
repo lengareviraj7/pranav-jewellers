@@ -17,6 +17,7 @@ export interface ISaleLineItem {
 
 export interface IExchangeMetalLine {
   metalType: "gold" | "silver";
+  itemDescription?: string;
   grossWeight: number; // in grams
   netWeight: number; // in grams
   purity: string;
@@ -24,6 +25,7 @@ export interface IExchangeMetalLine {
   deductionPaise: number; // stones, dirt, or melt charges
   exchangeValuePaise: number; // net credit value in paise
   notes?: string;
+  usedMetalPurchaseId?: Types.ObjectId;
 }
 
 export interface ISaleRecord extends Document {
@@ -62,6 +64,7 @@ export interface ISaleRecord extends Document {
   // Old metal trade-in exchange support
   exchangeMetals?: IExchangeMetalLine[];
   totalExchangeCreditPaise?: number;
+  exchangeSyncedToUsedMetal?: boolean;
   netPayablePaise?: number;
   // Split payment ledger
   splitPayments?: {
@@ -140,6 +143,7 @@ const SaleRecordSchema = new Schema<ISaleRecord>(
     exchangeMetals: [
       {
         metalType: { type: String, enum: ["gold", "silver"] },
+        itemDescription: { type: String, trim: true },
         grossWeight: { type: Number, default: 0 },
         netWeight: { type: Number, default: 0 },
         purity: { type: String, trim: true },
@@ -147,9 +151,11 @@ const SaleRecordSchema = new Schema<ISaleRecord>(
         deductionPaise: { type: Number, default: 0 },
         exchangeValuePaise: { type: Number, default: 0 },
         notes: { type: String, trim: true },
+        usedMetalPurchaseId: { type: Schema.Types.ObjectId, ref: "UsedMetalPurchase" },
       },
     ],
     totalExchangeCreditPaise: { type: Number, default: 0 },
+    exchangeSyncedToUsedMetal: { type: Boolean, default: false },
     netPayablePaise: { type: Number },
     splitPayments: {
       cashPaise: { type: Number, default: 0 },

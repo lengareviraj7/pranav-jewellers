@@ -7,6 +7,8 @@ import SaleRecord from "@/models/SaleRecord";
 import CashTransaction from "@/models/CashTransaction";
 import Customer from "@/models/Customer";
 import UdhariReminder from "@/models/UdhariReminder";
+import UsedMetalPurchase from "@/models/UsedMetalPurchase";
+import { createUsedMetalForSale } from "@/lib/used-metal-sync";
 
 export const dynamic = "force-dynamic";
 
@@ -208,9 +210,13 @@ export async function POST(req: NextRequest) {
       createdAt: { $gte: new Date(Date.now() - 4000) },
     });
     if (recentDuplicateSale) {
+      const existingUsed = await UsedMetalPurchase.find({
+        sourceSaleId: recentDuplicateSale._id,
+      }).lean();
       return NextResponse.json({
         success: true,
         sale: recentDuplicateSale,
+        usedMetalPurchases: existingUsed,
         duplicatePrevented: true,
       });
     }
@@ -344,30 +350,42 @@ export async function POST(req: NextRequest) {
 
     if (rawExchangeMetals && Array.isArray(rawExchangeMetals)) {
       for (const ex of rawExchangeMetals) {
-        const grossW = parseFloat(ex.grossWeight) || 0;
-        const netW = parseFloat(ex.netWeight) || 0;
-        if (netW <= 0 && grossW <= 0) continue;
-        if (grossW > 0 && netW > grossW + 0.001) {
+        const rawGross = parseFloat(ex.grossWeight) || 0;
+        const rawNet = parseFloat(ex.netWeight) || 0;
+        if (rawNet <= 0 && rawGross <= 0) continue;
+        if (rawGross > 0 && rawNet > rawGross + 0.001) {
           return NextResponse.json({ error: "Old metal net weight cannot exceed gross weight." }, { status: 400 });
         }
 
-        const rate = parseFloat(ex.rateRupeesPerGram) || 0;
-        const deductionRs = parseFloat(ex.deductionRupees || 0);
+        const effectiveNetW = rawNet > 0 ? rawNet : rawGross;
+        const effectiveGrossW = rawGross > 0 ? Math.max(rawGross, effectiveNetW) : effectiveNetW;
+        const deductionRs = Math.max(0, parseFloat(ex.deductionRupees || 0) || 0);
+        const explicitRate = Math.max(0, parseFloat(ex.rateRupeesPerGram) || 0);
+        const explicitCredit = Math.max(0, parseFloat(ex.exchangeValueRupees) || 0);
 
-        // Exchange valuation: Net Weight * Rate - Deductions (rate is optional)
-        const lineCreditRupees = Math.max(0, netW * rate - deductionRs);
+        let rate = explicitRate;
+        let lineCreditRupees = 0;
+        if (rate > 0) {
+          lineCreditRupees = Math.max(0, effectiveNetW * rate - deductionRs);
+        } else if (explicitCredit > 0) {
+          lineCreditRupees = Math.max(0, explicitCredit - deductionRs);
+          rate = effectiveNetW > 0 ? Number(((explicitCredit) / effectiveNetW).toFixed(2)) : 0;
+        }
+
         const lineCreditPaise = Math.round(lineCreditRupees * 100);
+        const metalType: "gold" | "silver" = ex.metalType === "silver" ? "silver" : "gold";
 
         totalExchangeCreditPaise += lineCreditPaise;
         processedExchangeLines.push({
-          metalType: ex.metalType === "silver" ? "silver" : "gold",
-          grossWeight: grossW > 0 ? grossW : netW,
-          netWeight: netW > 0 ? netW : grossW,
-          purity: ex.purity || "Standard Scrap",
+          metalType,
+          itemDescription: ex.itemDescription?.trim() || undefined,
+          grossWeight: Number(effectiveGrossW.toFixed(3)),
+          netWeight: Number(effectiveNetW.toFixed(3)),
+          purity: ex.purity?.trim() || (metalType === "gold" ? "22K Scrap" : "925 Scrap"),
           rateRupeesPerGram: rate,
           deductionPaise: Math.round(deductionRs * 100),
           exchangeValuePaise: lineCreditPaise,
-          notes: ex.notes,
+          notes: ex.notes?.trim() || undefined,
         });
       }
     }
@@ -531,6 +549,18 @@ export async function POST(req: NextRequest) {
       saleDate: new Date(),
     });
 
+    // Persist Old Metal Exchange lines into UsedMetalPurchase with complete trade-in details
+    const createdUsedPurchases = await createUsedMetalForSale({
+      sale: saleRecord,
+      exchangeLines: processedExchangeLines,
+      performedBy: sessionUser.userId,
+      performedByName: sessionUser.name,
+    });
+    const updatedSaleDoc =
+      createdUsedPurchases.length > 0
+        ? await SaleRecord.findById(saleRecord._id).lean()
+        : saleRecord;
+
     // Ensure Customer is saved / updated in the unified customer master directory
     // and deduct applied advance credit if customer paid using stored Advance
     try {
@@ -656,8 +686,14 @@ export async function POST(req: NextRequest) {
       : "Full Payment Received";
 
     let waText = `Namaste ${cleanCustName} ji! 🙏\n\nThank you for shopping at *SIDHESHWAR JEWELLERS*.\n\n✨ *Invoice: ${saleNumber}*\n- Items: ${saleRecord.itemName}\n- New Purchase: ₹${totalRs}\n`;
-    if (totalExchangeCreditPaise > 0) {
-      waText += `- Old Metal Credit: -₹${exchangeRs}\n- Net Payable: ₹${netRs}\n`;
+    if (processedExchangeLines.length > 0) {
+      const exSummary = processedExchangeLines
+        .map((l) => `${l.metalType.toUpperCase()} ${l.netWeight}g`)
+        .join(", ");
+      waText +=
+        totalExchangeCreditPaise > 0
+          ? `- Old Metal (${exSummary}) Credit: -₹${exchangeRs}\n- Net Payable: ₹${netRs}\n`
+          : `- Old Metal Received: ${exSummary}\n`;
     }
     waText += `- Amount Paid: ₹${paidRs} (${resolvedPaymentMode.toUpperCase()})\n`;
     if (balanceDuePaise > 0) {
@@ -671,7 +707,22 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      sale: saleRecord,
+      sale: updatedSaleDoc,
+      usedMetalPurchases: createdUsedPurchases.map((u: any) => ({
+        id: u._id?.toString(),
+        transactionNumber: u.transactionNumber,
+        metalType: u.metalType,
+        itemDescription: u.itemDescription,
+        purity: u.purity,
+        grossWeight: u.grossWeight,
+        deductionsWeight: u.deductionsWeight,
+        netWeight: u.netWeight,
+        ratePerGramRupees: (u.ratePerGramPaise || 0) / 100,
+        finalAgreedCostRupees: (u.finalAgreedCostPaise || 0) / 100,
+        sellerName: u.sellerName,
+        sellerPhone: u.sellerPhone,
+        sourceSaleNumber: u.sourceSaleNumber,
+      })),
       whatsappUrl,
       whatsappText: waText,
     });

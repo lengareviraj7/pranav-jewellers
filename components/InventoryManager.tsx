@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
+import Link from "next/link";
 import {
   Coins,
   Gem,
@@ -119,16 +120,34 @@ export default function InventoryManager({
     totalNewPurchase?: number;
     totalExchangeCredit?: number;
     amountPaid?: number;
+    usedMetalPurchases?: Array<{
+      id: string;
+      transactionNumber: string;
+      metalType: "gold" | "silver";
+      itemDescription: string;
+      purity: string;
+      grossWeight: number;
+      deductionsWeight: number;
+      netWeight: number;
+      ratePerGramRupees: number;
+      finalAgreedCostRupees: number;
+    }>;
   } | null>(null);
   const [itemHistory, setItemHistory] = useState<any[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
 
-  // Old Metal Exchange items within Sell Modal (Direct format from handwritten diagram)
+  // Old Metal Exchange items within Sell Modal
   const [goldExGrossWeight, setGoldExGrossWeight] = useState("");
   const [goldExNetWeight, setGoldExNetWeight] = useState("");
+  const [goldExItemDesc, setGoldExItemDesc] = useState("");
+  const [goldExPurity, setGoldExPurity] = useState("22K Scrap");
+  const [goldExCredit, setGoldExCredit] = useState("");
   const [goldExRate, setGoldExRate] = useState("6500");
   const [silverExGrossWeight, setSilverExGrossWeight] = useState("");
   const [silverExNetWeight, setSilverExNetWeight] = useState("");
+  const [silverExItemDesc, setSilverExItemDesc] = useState("");
+  const [silverExPurity, setSilverExPurity] = useState("925 Scrap");
+  const [silverExCredit, setSilverExCredit] = useState("");
   const [silverExRate, setSilverExRate] = useState("75");
   const [cashAmountRupees, setCashAmountRupees] = useState("");
   const [onlineAmountRupees, setOnlineAmountRupees] = useState("");
@@ -678,9 +697,15 @@ export default function InventoryManager({
     setSellExchangeItems([]);
     setGoldExGrossWeight("");
     setGoldExNetWeight("");
+    setGoldExItemDesc("");
+    setGoldExPurity("22K Scrap");
+    setGoldExCredit("");
     setGoldExRate("0");
     setSilverExGrossWeight("");
     setSilverExNetWeight("");
+    setSilverExItemDesc("");
+    setSilverExPurity("925 Scrap");
+    setSilverExCredit("");
     setSilverExRate("0");
     setCashAmountRupees("");
     setOnlineAmountRupees("");
@@ -756,8 +781,6 @@ export default function InventoryManager({
   const handleSellSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!sellItem || isSubmittingRef.current || submittingSell) return;
-    isSubmittingRef.current = true;
-    setSubmittingSell(true);
 
     const cashVal = parseFloat(cashAmountRupees) || 0;
     const onlineVal = parseFloat(onlineAmountRupees) || 0;
@@ -765,21 +788,14 @@ export default function InventoryManager({
     const udhariVal = parseFloat(sellForm.udhariRupees) || 0;
     const totalTransactionAmount = cashVal + onlineVal + advanceVal + udhariVal;
 
-    if (totalTransactionAmount <= 0) {
-      alert("Please enter at least Cash Received, Online payment, Advance payment, or an Udhari amount.");
-      return;
-    }
-
-    if (udhariVal > 0 && !sellForm.dueDate) {
-      alert("Promised payment due date is mandatory when Udhari is entered.");
-      return;
-    }
-
-    // Direct exchange items from Gold & Silver inputs (weights only, rate option removed)
+    // Direct exchange items from Gold & Silver inputs
     const goldNW = parseFloat(goldExNetWeight) || 0;
     const goldGW = parseFloat(goldExGrossWeight) || goldNW;
+    const goldCreditVal = Math.max(0, parseFloat(goldExCredit) || 0);
+
     const silverNW = parseFloat(silverExNetWeight) || 0;
     const silverGW = parseFloat(silverExGrossWeight) || silverNW;
+    const silverCreditVal = Math.max(0, parseFloat(silverExCredit) || 0);
 
     if (goldNW > 0 && goldGW > 0 && goldNW > goldGW + 0.001) {
       alert("Gold net weight cannot exceed gross weight.");
@@ -792,25 +808,31 @@ export default function InventoryManager({
 
     const compiledExchange: any[] = [];
     if (goldNW > 0 || goldGW > 0) {
+      const effectiveNet = goldNW > 0 ? goldNW : goldGW;
+      const derivedRate = effectiveNet > 0 && goldCreditVal > 0 ? Number((goldCreditVal / effectiveNet).toFixed(2)) : 0;
       compiledExchange.push({
         metalType: "gold",
+        itemDescription: goldExItemDesc.trim() || undefined,
         grossWeight: goldGW > 0 ? goldGW : goldNW,
-        netWeight: goldNW > 0 ? goldNW : goldGW,
-        purity: "22K Scrap",
-        rateRupeesPerGram: 0,
+        netWeight: effectiveNet,
+        purity: goldExPurity.trim() || "22K Scrap",
+        rateRupeesPerGram: derivedRate,
         deductionRupees: 0,
-        exchangeValueRupees: 0,
+        exchangeValueRupees: goldCreditVal,
       });
     }
     if (silverNW > 0 || silverGW > 0) {
+      const effectiveNet = silverNW > 0 ? silverNW : silverGW;
+      const derivedRate = effectiveNet > 0 && silverCreditVal > 0 ? Number((silverCreditVal / effectiveNet).toFixed(2)) : 0;
       compiledExchange.push({
         metalType: "silver",
+        itemDescription: silverExItemDesc.trim() || undefined,
         grossWeight: silverGW > 0 ? silverGW : silverNW,
-        netWeight: silverNW > 0 ? silverNW : silverGW,
-        purity: "925 Scrap",
-        rateRupeesPerGram: 0,
+        netWeight: effectiveNet,
+        purity: silverExPurity.trim() || "925 Scrap",
+        rateRupeesPerGram: derivedRate,
         deductionRupees: 0,
-        exchangeValueRupees: 0,
+        exchangeValueRupees: silverCreditVal,
       });
     }
 
@@ -818,6 +840,24 @@ export default function InventoryManager({
     for (const ex of sellExchangeItems) {
       compiledExchange.push(ex);
     }
+
+    const totalExchangeCredit = compiledExchange.reduce(
+      (sum, ex) => sum + (parseFloat(ex.exchangeValueRupees) || 0),
+      0
+    );
+
+    if (totalTransactionAmount + totalExchangeCredit <= 0) {
+      alert("Please enter at least Cash Received, Online payment, Advance payment, Udhari, or Old Metal Exchange value.");
+      return;
+    }
+
+    if (udhariVal > 0 && !sellForm.dueDate) {
+      alert("Promised payment due date is mandatory when Udhari is entered.");
+      return;
+    }
+
+    isSubmittingRef.current = true;
+    setSubmittingSell(true);
 
     try {
       const res = await fetch("/api/sales", {
@@ -827,16 +867,18 @@ export default function InventoryManager({
           itemId: sellItem.id || sellItem._id,
           quantitySold: sellForm.quantitySold,
           netWeightSold: sellForm.netWeightSold ? parseFloat(sellForm.netWeightSold) : undefined,
-          sellingPriceRupees: totalTransactionAmount,
+          sellingPriceRupees: totalTransactionAmount + totalExchangeCredit,
           udhariAmountRupees: udhariVal,
           manualProfitRupees: sellForm.manualProfitRupees ? parseFloat(sellForm.manualProfitRupees) : undefined,
           exchangeMetals: compiledExchange.map((ex) => ({
             metalType: ex.metalType,
+            itemDescription: ex.itemDescription,
             grossWeight: ex.grossWeight,
             netWeight: ex.netWeight,
             purity: ex.purity,
             rateRupeesPerGram: ex.rateRupeesPerGram || 0,
             deductionRupees: ex.deductionRupees || 0,
+            exchangeValueRupees: ex.exchangeValueRupees || 0,
             notes: ex.notes,
           })),
           cashAmountRupees: cashVal,
@@ -864,6 +906,7 @@ export default function InventoryManager({
         totalNewPurchase: data.sale.sellingPricePaise / 100,
         totalExchangeCredit: (data.sale.totalExchangeCreditPaise || 0) / 100,
         amountPaid: data.sale.paidAmountPaise / 100,
+        usedMetalPurchases: data.usedMetalPurchases || [],
       });
 
       setSuccessMsg(`Sale recorded! Stock of ${sellItem.name} deducted successfully.`);
@@ -2298,6 +2341,46 @@ export default function InventoryManager({
                       </p>
                     </div>
                   </div>
+
+                  {sellSuccessData.usedMetalPurchases && sellSuccessData.usedMetalPurchases.length > 0 && (
+                    <div className="mb-4 rounded-xl border border-teal-500/35 bg-teal-950/25 p-3 text-left space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-teal-300">
+                          Saved to Used Metal Ledger ({sellSuccessData.usedMetalPurchases.length})
+                        </span>
+                        <Link
+                          href="/used-metal"
+                          onClick={() => setIsSellModalOpen(false)}
+                          className="text-[11px] font-bold text-luxury-gold hover:underline"
+                        >
+                          Open Used Metal →
+                        </Link>
+                      </div>
+                      <div className="space-y-1.5">
+                        {sellSuccessData.usedMetalPurchases.map((u) => (
+                          <div
+                            key={u.id || u.transactionNumber}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-black/40 border border-teal-500/20 px-2.5 py-1.5 text-[11px]"
+                          >
+                            <div>
+                              <span className="font-mono font-bold text-luxury-gold">{u.transactionNumber}</span>
+                              <span className="text-white/90 ml-2">{u.itemDescription}</span>
+                              <span className="text-teal-300/80 ml-1.5">({u.purity})</span>
+                            </div>
+                            <div className="font-mono text-right text-white">
+                              <span>Net: <strong>{u.netWeight.toFixed(3)}g</strong></span>
+                              {u.grossWeight > u.netWeight && (
+                                <span className="text-luxury-muted ml-1.5">(Gross: {u.grossWeight.toFixed(3)}g)</span>
+                              )}
+                              {u.finalAgreedCostRupees > 0 && (
+                                <span className="text-emerald-400 ml-2">₹{u.finalAgreedCostRupees.toLocaleString("en-IN")}</span>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* WhatsApp Greeting & Receipt Button */}
@@ -2439,87 +2522,145 @@ export default function InventoryManager({
                     </div>
 
                     {/* Row 1: Gold */}
-                    <div className="grid grid-cols-12 gap-3 items-center rounded-xl bg-black/40 border border-teal-500/20 p-2.5">
-                      <div className="col-span-3 flex items-center gap-2">
-                        <span className="text-lg">🪙</span>
-                        <span className="text-xs font-bold text-amber-300">Gold</span>
-                      </div>
-                      <div className="col-span-4">
-                        <input
-                          type="number"
-                          step="0.001"
-                          placeholder="Gross wt (G.W)"
-                          value={goldExGrossWeight}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setGoldExGrossWeight(val);
-                            if (!goldExNetWeight || goldExNetWeight === goldExGrossWeight) {
-                              setGoldExNetWeight(val);
-                            }
-                          }}
-                          className="w-full rounded-lg border border-white/10 bg-black/60 px-3 py-2 text-center text-xs font-mono text-white focus:border-teal-400 focus:outline-none"
-                        />
-                      </div>
-                      <div className="col-span-5">
-                        <input
-                          type="number"
-                          step="0.001"
-                          placeholder="Net wt (N.t)"
-                          value={goldExNetWeight}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setGoldExNetWeight(val);
-                            const numNet = parseFloat(val) || 0;
-                            const numGross = parseFloat(goldExGrossWeight) || 0;
-                            if (!goldExGrossWeight || (numGross > 0 && numGross < numNet)) {
+                    <div className="rounded-xl bg-black/40 border border-teal-500/20 p-2.5 space-y-2">
+                      <div className="grid grid-cols-12 gap-3 items-center">
+                        <div className="col-span-3 flex items-center gap-2">
+                          <span className="text-lg">🪙</span>
+                          <span className="text-xs font-bold text-amber-300">Gold</span>
+                        </div>
+                        <div className="col-span-4">
+                          <input
+                            type="number"
+                            step="0.001"
+                            placeholder="Gross wt (G.W)"
+                            value={goldExGrossWeight}
+                            onChange={(e) => {
+                              const val = e.target.value;
                               setGoldExGrossWeight(val);
-                            }
-                          }}
-                          className="w-full rounded-lg border border-teal-500/40 bg-black/60 px-3 py-2 text-center text-xs font-mono font-bold text-amber-300 focus:border-amber-400 focus:outline-none"
-                        />
+                              if (!goldExNetWeight || goldExNetWeight === goldExGrossWeight) {
+                                setGoldExNetWeight(val);
+                              }
+                            }}
+                            className="w-full rounded-lg border border-white/10 bg-black/60 px-3 py-2 text-center text-xs font-mono text-white focus:border-teal-400 focus:outline-none"
+                          />
+                        </div>
+                        <div className="col-span-5">
+                          <input
+                            type="number"
+                            step="0.001"
+                            placeholder="Net wt (N.t)"
+                            value={goldExNetWeight}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setGoldExNetWeight(val);
+                              const numNet = parseFloat(val) || 0;
+                              const numGross = parseFloat(goldExGrossWeight) || 0;
+                              if (!goldExGrossWeight || (numGross > 0 && numGross < numNet)) {
+                                setGoldExGrossWeight(val);
+                              }
+                            }}
+                            className="w-full rounded-lg border border-teal-500/40 bg-black/60 px-3 py-2 text-center text-xs font-mono font-bold text-amber-300 focus:border-amber-400 focus:outline-none"
+                          />
+                        </div>
                       </div>
+                      {(parseFloat(goldExNetWeight) > 0 || parseFloat(goldExGrossWeight) > 0) && (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1.5 border-t border-white/[0.06]">
+                          <input
+                            type="text"
+                            placeholder="Old Gold Item (e.g. Old Chain)"
+                            value={goldExItemDesc}
+                            onChange={(e) => setGoldExItemDesc(e.target.value)}
+                            className="w-full rounded-lg border border-white/10 bg-black/60 px-2.5 py-1.5 text-[11px] text-white placeholder:text-luxury-muted focus:border-amber-400 focus:outline-none"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Purity (e.g. 22K Scrap)"
+                            value={goldExPurity}
+                            onChange={(e) => setGoldExPurity(e.target.value)}
+                            className="w-full rounded-lg border border-white/10 bg-black/60 px-2.5 py-1.5 text-[11px] text-amber-200 placeholder:text-luxury-muted focus:border-amber-400 focus:outline-none"
+                          />
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            placeholder="Trade-In Value ₹ (Optional)"
+                            value={goldExCredit}
+                            onChange={(e) => setGoldExCredit(e.target.value)}
+                            className="w-full rounded-lg border border-amber-500/30 bg-black/60 px-2.5 py-1.5 text-[11px] font-mono text-emerald-300 placeholder:text-luxury-muted focus:border-amber-400 focus:outline-none"
+                          />
+                        </div>
+                      )}
                     </div>
 
                     {/* Row 2: Silver */}
-                    <div className="grid grid-cols-12 gap-3 items-center rounded-xl bg-black/40 border border-teal-500/20 p-2.5">
-                      <div className="col-span-3 flex items-center gap-2">
-                        <span className="text-lg">🥈</span>
-                        <span className="text-xs font-bold text-slate-200">Silver</span>
-                      </div>
-                      <div className="col-span-4">
-                        <input
-                          type="number"
-                          step="0.001"
-                          placeholder="Gross wt (G.W)"
-                          value={silverExGrossWeight}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setSilverExGrossWeight(val);
-                            if (!silverExNetWeight || silverExNetWeight === silverExGrossWeight) {
-                              setSilverExNetWeight(val);
-                            }
-                          }}
-                          className="w-full rounded-lg border border-white/10 bg-black/60 px-3 py-2 text-center text-xs font-mono text-white focus:border-teal-400 focus:outline-none"
-                        />
-                      </div>
-                      <div className="col-span-5">
-                        <input
-                          type="number"
-                          step="0.001"
-                          placeholder="Net wt (N.t)"
-                          value={silverExNetWeight}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setSilverExNetWeight(val);
-                            const numNet = parseFloat(val) || 0;
-                            const numGross = parseFloat(silverExGrossWeight) || 0;
-                            if (!silverExGrossWeight || (numGross > 0 && numGross < numNet)) {
+                    <div className="rounded-xl bg-black/40 border border-teal-500/20 p-2.5 space-y-2">
+                      <div className="grid grid-cols-12 gap-3 items-center">
+                        <div className="col-span-3 flex items-center gap-2">
+                          <span className="text-lg">🥈</span>
+                          <span className="text-xs font-bold text-slate-200">Silver</span>
+                        </div>
+                        <div className="col-span-4">
+                          <input
+                            type="number"
+                            step="0.001"
+                            placeholder="Gross wt (G.W)"
+                            value={silverExGrossWeight}
+                            onChange={(e) => {
+                              const val = e.target.value;
                               setSilverExGrossWeight(val);
-                            }
-                          }}
-                          className="w-full rounded-lg border border-teal-500/40 bg-black/60 px-3 py-2 text-center text-xs font-mono font-bold text-slate-200 focus:border-cyan-400 focus:outline-none"
-                        />
+                              if (!silverExNetWeight || silverExNetWeight === silverExGrossWeight) {
+                                setSilverExNetWeight(val);
+                              }
+                            }}
+                            className="w-full rounded-lg border border-white/10 bg-black/60 px-3 py-2 text-center text-xs font-mono text-white focus:border-teal-400 focus:outline-none"
+                          />
+                        </div>
+                        <div className="col-span-5">
+                          <input
+                            type="number"
+                            step="0.001"
+                            placeholder="Net wt (N.t)"
+                            value={silverExNetWeight}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setSilverExNetWeight(val);
+                              const numNet = parseFloat(val) || 0;
+                              const numGross = parseFloat(silverExGrossWeight) || 0;
+                              if (!silverExGrossWeight || (numGross > 0 && numGross < numNet)) {
+                                setSilverExGrossWeight(val);
+                              }
+                            }}
+                            className="w-full rounded-lg border border-teal-500/40 bg-black/60 px-3 py-2 text-center text-xs font-mono font-bold text-slate-200 focus:border-cyan-400 focus:outline-none"
+                          />
+                        </div>
                       </div>
+                      {(parseFloat(silverExNetWeight) > 0 || parseFloat(silverExGrossWeight) > 0) && (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1.5 border-t border-white/[0.06]">
+                          <input
+                            type="text"
+                            placeholder="Old Silver Item (e.g. Old Payal)"
+                            value={silverExItemDesc}
+                            onChange={(e) => setSilverExItemDesc(e.target.value)}
+                            className="w-full rounded-lg border border-white/10 bg-black/60 px-2.5 py-1.5 text-[11px] text-white placeholder:text-luxury-muted focus:border-cyan-400 focus:outline-none"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Purity (e.g. 925 Scrap)"
+                            value={silverExPurity}
+                            onChange={(e) => setSilverExPurity(e.target.value)}
+                            className="w-full rounded-lg border border-white/10 bg-black/60 px-2.5 py-1.5 text-[11px] text-slate-200 placeholder:text-luxury-muted focus:border-cyan-400 focus:outline-none"
+                          />
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            placeholder="Trade-In Value ₹ (Optional)"
+                            value={silverExCredit}
+                            onChange={(e) => setSilverExCredit(e.target.value)}
+                            className="w-full rounded-lg border border-cyan-500/30 bg-black/60 px-2.5 py-1.5 text-[11px] font-mono text-emerald-300 placeholder:text-luxury-muted focus:border-cyan-400 focus:outline-none"
+                          />
+                        </div>
+                      )}
                     </div>
 
                     {/* Row 3: Cash, Online & Advance Split */}

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
+import Link from "next/link";
 import {
   ReceiptText,
   Plus,
@@ -62,6 +63,7 @@ interface CartItem {
 interface ExchangeItem {
   id: string;
   metalType: "gold" | "silver";
+  itemDescription?: string;
   grossWeight: number;
   netWeight: number;
   purity: string;
@@ -94,12 +96,14 @@ export default function CounterBillingPage() {
 
   // Exchange state
   const [exchangeMetal, setExchangeMetal] = useState<"gold" | "silver">("gold");
+  const [exItemDescription, setExItemDescription] = useState<string>("");
   const [exGrossWeight, setExGrossWeight] = useState<number>(0);
   const [exNetWeight, setExNetWeight] = useState<number>(0);
   const [exPurity, setExPurity] = useState<string>("22K Scrap");
   const [exRateRupees, setExRateRupees] = useState<number>(6500);
   const [exDeductionRupees, setExDeductionRupees] = useState<number>(0);
   const [exchangeItems, setExchangeItems] = useState<ExchangeItem[]>([]);
+  const [completedUsedPurchases, setCompletedUsedPurchases] = useState<any[]>([]);
 
   // Payment & Split Payments
   const [cashAmountRupees, setCashAmountRupees] = useState<number>(0);
@@ -261,9 +265,10 @@ export default function CounterBillingPage() {
     const newEx: ExchangeItem = {
       id: `ex-${Date.now()}`,
       metalType: exchangeMetal,
+      itemDescription: exItemDescription.trim() || undefined,
       grossWeight: exGrossWeight,
       netWeight: exNetWeight,
-      purity: exPurity,
+      purity: exPurity.trim() || (exchangeMetal === "gold" ? "22K Scrap" : "925 Scrap"),
       rateRupeesPerGram: exRateRupees,
       deductionRupees: exDeductionRupees,
       exchangeValueRupees: calculatedCredit,
@@ -272,6 +277,7 @@ export default function CounterBillingPage() {
     setExchangeItems((prev) => [...prev, newEx]);
 
     // Reset exchange inputs
+    setExItemDescription("");
     setExGrossWeight(0);
     setExNetWeight(0);
     setExDeductionRupees(0);
@@ -323,11 +329,13 @@ export default function CounterBillingPage() {
         })),
         exchangeMetals: exchangeItems.map((ex) => ({
           metalType: ex.metalType,
+          itemDescription: ex.itemDescription,
           grossWeight: ex.grossWeight,
           netWeight: ex.netWeight,
           purity: ex.purity,
           rateRupeesPerGram: ex.rateRupeesPerGram,
           deductionRupees: ex.deductionRupees,
+          exchangeValueRupees: ex.exchangeValueRupees,
           notes: ex.notes,
         })),
         cashAmountRupees,
@@ -347,6 +355,7 @@ export default function CounterBillingPage() {
       const json = await res.json();
       if (json.success) {
         setCompletedSale(json.sale);
+        setCompletedUsedPurchases(json.usedMetalPurchases || []);
         setWhatsappUrl(json.whatsappUrl || "");
         loadData(); // refresh live stock
       } else {
@@ -363,6 +372,7 @@ export default function CounterBillingPage() {
   const handleResetBill = () => {
     setCartItems([]);
     setExchangeItems([]);
+    setCompletedUsedPurchases([]);
     setCashAmountRupees(0);
     setOnlineAmountRupees(0);
     setCustomerName("");
@@ -448,6 +458,32 @@ export default function CounterBillingPage() {
                 </p>
               </div>
             </div>
+
+            {completedUsedPurchases.length > 0 && (
+              <div className="mb-4 w-full max-w-xl rounded-xl border border-teal-500/35 bg-teal-950/25 p-3 text-left space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-teal-300">
+                    Recorded in Used Metal Ledger ({completedUsedPurchases.length})
+                  </span>
+                  <Link href="/used-metal" className="text-[11px] font-bold text-luxury-gold hover:underline">
+                    View Used Metal →
+                  </Link>
+                </div>
+                {completedUsedPurchases.map((u: any) => (
+                  <div
+                    key={u.id || u.transactionNumber}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-black/40 border border-teal-500/20 px-2.5 py-1.5 text-[11px]"
+                  >
+                    <span>
+                      <strong className="font-mono text-luxury-gold">{u.transactionNumber}</strong> — {u.itemDescription} ({u.purity})
+                    </span>
+                    <span className="font-mono text-white">
+                      Net: <strong>{Number(u.netWeight || 0).toFixed(3)}g</strong> • ₹{Number(u.finalAgreedCostRupees || 0).toLocaleString("en-IN")}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center gap-3">
               {whatsappUrl && (
@@ -743,18 +779,47 @@ export default function CounterBillingPage() {
           </span>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-6 items-end">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 items-end">
           {/* Metal */}
           <div>
             <label className="block text-[10px] font-bold text-luxury-muted uppercase mb-1">Old Metal</label>
             <select
               value={exchangeMetal}
-              onChange={(e) => setExchangeMetal(e.target.value as any)}
+              onChange={(e) => {
+                const m = e.target.value as "gold" | "silver";
+                setExchangeMetal(m);
+                setExPurity(m === "gold" ? "22K Scrap" : "925 Scrap");
+                setExRateRupees(m === "gold" ? 6500 : 75);
+              }}
               className="w-full rounded-xl border border-white/10 bg-luxury-obsidian p-2 text-xs text-white"
             >
               <option value="gold">Old Gold</option>
               <option value="silver">Old Silver</option>
             </select>
+          </div>
+
+          {/* Item Description */}
+          <div>
+            <label className="block text-[10px] font-bold text-luxury-muted uppercase mb-1">Old Item Name / Spec</label>
+            <input
+              type="text"
+              value={exItemDescription}
+              onChange={(e) => setExItemDescription(e.target.value)}
+              className="w-full rounded-xl border border-white/10 bg-luxury-obsidian p-2 text-xs text-white"
+              placeholder="e.g. Old Broken Chain"
+            />
+          </div>
+
+          {/* Purity */}
+          <div>
+            <label className="block text-[10px] font-bold text-luxury-muted uppercase mb-1">Purity / Touch</label>
+            <input
+              type="text"
+              value={exPurity}
+              onChange={(e) => setExPurity(e.target.value)}
+              className="w-full rounded-xl border border-white/10 bg-luxury-obsidian p-2 text-xs text-white"
+              placeholder="22K Scrap / 925"
+            />
           </div>
 
           {/* Gross Weight */}

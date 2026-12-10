@@ -7,6 +7,7 @@ import InventoryTransaction from "@/models/InventoryTransaction";
 import CashTransaction from "@/models/CashTransaction";
 import UdhariReminder from "@/models/UdhariReminder";
 import Customer from "@/models/Customer";
+import UsedMetalPurchase from "@/models/UsedMetalPurchase";
 import AuditLog from "@/models/AuditLog";
 
 export const dynamic = "force-dynamic";
@@ -184,11 +185,15 @@ export async function DELETE(
       }
     }
 
-    // 3. Remove linked Cash Book entries & Udhari Reminders
+    // 3. Remove linked Cash Book entries, Udhari Reminders, and unconverted Sale Exchange Used Metal vouchers
     if (sale.saleNumber) {
       await CashTransaction.deleteMany({ referenceId: sale.saleNumber });
     }
     await UdhariReminder.deleteMany({ saleId: sale._id });
+    await UsedMetalPurchase.deleteMany({
+      sourceSaleId: sale._id,
+      isConvertedToInventory: { $ne: true },
+    });
 
     // 4. Delete the SaleRecord itself
     await SaleRecord.findByIdAndDelete(id);

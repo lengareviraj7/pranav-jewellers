@@ -23,6 +23,12 @@ export interface IUsedMetalPurchase extends Document {
   paymentMethod: "cash" | "bank_transfer" | "upi" | "cheque" | "other";
   notes?: string;
 
+  // Source tracking (Direct Purchase vs Sale Exchange Trade-In)
+  sourceType?: "direct_purchase" | "sale_exchange";
+  sourceSaleId?: Types.ObjectId;
+  sourceSaleNumber?: string;
+  sourceExchangeIndex?: number;
+
   // Convert to Inventory attributes:
   isConvertedToInventory: boolean;
   convertedDate?: Date;
@@ -73,6 +79,15 @@ const UsedMetalPurchaseSchema = new Schema<IUsedMetalPurchase>(
     convertedNetWeight: { type: Number },
     convertedPurity: { type: String },
     conversionNotes: { type: String },
+
+    sourceType: {
+      type: String,
+      enum: ["direct_purchase", "sale_exchange"],
+      default: "direct_purchase",
+    },
+    sourceSaleId: { type: Schema.Types.ObjectId, ref: "SaleRecord" },
+    sourceSaleNumber: { type: String, uppercase: true, trim: true },
+    sourceExchangeIndex: { type: Number },
   },
   {
     timestamps: true,
@@ -82,6 +97,17 @@ const UsedMetalPurchaseSchema = new Schema<IUsedMetalPurchase>(
 UsedMetalPurchaseSchema.index({ metalType: 1, paymentStatus: 1 });
 UsedMetalPurchaseSchema.index({ date: -1 });
 UsedMetalPurchaseSchema.index({ sellerName: "text" });
+UsedMetalPurchaseSchema.index({ sourceSaleId: 1 });
+UsedMetalPurchaseSchema.index(
+  { sourceSaleId: 1, sourceExchangeIndex: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      sourceSaleId: { $exists: true },
+      sourceExchangeIndex: { $exists: true },
+    },
+  }
+);
 
 export const UsedMetalPurchase: Model<IUsedMetalPurchase> =
   mongoose.models.UsedMetalPurchase ||

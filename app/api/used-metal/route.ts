@@ -3,12 +3,24 @@ import { authenticateRequest, unauthorizedResponse } from "@/lib/api-auth";
 import connectToDatabase from "@/lib/mongodb";
 import UsedMetalPurchase from "@/models/UsedMetalPurchase";
 import AuditLog from "@/models/AuditLog";
+import {
+  generateUsedMetalVoucherNumber,
+  syncPendingSaleExchangesToUsedMetal,
+} from "@/lib/used-metal-sync";
 
 export async function GET(req: NextRequest) {
   const sessionUser = await authenticateRequest(req);
   if (!sessionUser) return unauthorizedResponse();
 
   await connectToDatabase();
+
+  // Safely backfill any past SaleRecord exchanges that haven't been added to UsedMetalPurchase yet (zero stock edits)
+  try {
+    await syncPendingSaleExchangesToUsedMetal();
+  } catch (syncErr) {
+    console.warn("Pending sale exchange sync warning:", syncErr);
+  }
+
   const { searchParams } = new URL(req.url);
   const metalType = searchParams.get("metalType"); // "gold" | "silver"
   const paymentStatus = searchParams.get("paymentStatus");
@@ -131,16 +143,7 @@ export async function POST(req: NextRequest) {
       paymentStatus = "partially_paid";
     }
 
-    // Auto-generate transaction number
-    const currentYear = new Date().getFullYear();
-    const countThisYear = await UsedMetalPurchase.countDocuments({
-      createdAt: {
-        $gte: new Date(`${currentYear}-01-01`),
-        $lte: new Date(`${currentYear}-12-31T23:59:59.999Z`),
-      },
-    });
-    const prefix = metalType === "gold" ? "UMP-G" : "UMP-S";
-    const transactionNumber = `${prefix}-${currentYear}-${(countThisYear + 1).toString().padStart(4, "0")}`;
+    const transactionNumber = await generateUsedMetalVoucherNumber(metalType);
 
     const purchase = await UsedMetalPurchase.create({
       transactionNumber,
@@ -164,6 +167,7 @@ export async function POST(req: NextRequest) {
       paymentStatus,
       paymentMethod,
       notes: notes?.trim(),
+      sourceType: "direct_purchase",
       isConvertedToInventory: false,
     });
 

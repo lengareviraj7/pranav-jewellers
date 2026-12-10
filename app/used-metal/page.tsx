@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
+import Link from "next/link";
 import {
   RefreshCw,
   Coins,
@@ -15,6 +16,8 @@ import {
   ShieldCheck,
   Filter,
   Trash2,
+  Eye,
+  ReceiptText,
 } from "lucide-react";
 import { TiltCard, AnimatedNumber } from "@/components/Motion";
 import { usePrivacy } from "@/components/PrivacyContext";
@@ -46,6 +49,9 @@ interface UsedPurchase {
   convertedDate?: string;
   convertedNetWeight?: number;
   convertedPurity?: string;
+  sourceType?: "direct_purchase" | "sale_exchange";
+  sourceSaleId?: string;
+  sourceSaleNumber?: string;
 }
 
 export default function UsedMetalPage() {
@@ -64,6 +70,7 @@ export default function UsedMetalPage() {
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [isConvertOpen, setIsConvertOpen] = useState(false);
   const [selectedPurchase, setSelectedPurchase] = useState<UsedPurchase | null>(null);
+  const [viewPurchase, setViewPurchase] = useState<UsedPurchase | null>(null);
 
   // Categories for Convert Modal
   const [goldCategories, setGoldCategories] = useState<any[]>([]);
@@ -123,8 +130,8 @@ export default function UsedMetalPage() {
   const fetchCategories = useCallback(async () => {
     try {
       const [gRes, sRes] = await Promise.all([
-        fetch("/api/categories?metalType=gold"),
-        fetch("/api/categories?metalType=silver"),
+        fetch("/api/inventory/categories?metalType=gold"),
+        fetch("/api/inventory/categories?metalType=silver"),
       ]);
       const gData = await gRes.json();
       const sData = await sRes.json();
@@ -138,6 +145,9 @@ export default function UsedMetalPage() {
   useEffect(() => {
     fetchPurchases();
     fetchCategories();
+    const onRefresh = () => fetchPurchases();
+    window.addEventListener("sj-refresh-data", onRefresh);
+    return () => window.removeEventListener("sj-refresh-data", onRefresh);
   }, [fetchPurchases, fetchCategories]);
 
   // Calculations for Add Form
@@ -500,19 +510,39 @@ export default function UsedMetalPage() {
                       <td className="px-4 py-3 font-medium">
                         <p className="font-mono font-bold text-luxury-gold">{p.transactionNumber}</p>
                         <p className="text-[10px] text-luxury-muted font-mono">{dateStr}</p>
+                        {p.sourceType === "sale_exchange" && p.sourceSaleNumber ? (
+                          <Link
+                            href="/sales"
+                            className="inline-flex items-center gap-1 mt-1 rounded bg-teal-500/15 border border-teal-500/30 px-1.5 py-0.5 text-[9px] font-bold text-teal-300 hover:bg-teal-500/25"
+                          >
+                            <ReceiptText className="h-2.5 w-2.5" />
+                            <span>From Sale {p.sourceSaleNumber}</span>
+                          </Link>
+                        ) : (
+                          <span className="inline-block mt-1 rounded bg-white/[0.05] border border-white/[0.08] px-1.5 py-0.5 text-[9px] font-medium text-luxury-muted">
+                            Direct Purchase
+                          </span>
+                        )}
                       </td>
                       <td className="px-4 py-3">
                         <p className="font-semibold text-white">{p.sellerName}</p>
                         {p.sellerPhone && <p className="text-[10px] text-luxury-muted font-mono">{p.sellerPhone}</p>}
+                        {p.sellerAddress && <p className="text-[10px] text-luxury-muted/80 truncate max-w-[150px]">{p.sellerAddress}</p>}
                       </td>
-                      <td className="px-4 py-3 text-white/90 max-w-[200px] truncate" title={p.itemDescription}>
-                        {p.itemDescription}
+                      <td className="px-4 py-3 text-white/90 max-w-[230px]" title={p.notes || p.itemDescription}>
+                        <p className="font-medium text-white truncate">{p.itemDescription}</p>
+                        {(p.differenceReason || p.notes) && (
+                          <p className="text-[10px] text-luxury-muted truncate mt-0.5">
+                            {p.differenceReason || p.notes}
+                          </p>
+                        )}
                       </td>
                       <td className="px-4 py-3 font-semibold text-luxury-gold">{p.purity}</td>
                       <td className="px-4 py-3 text-right font-serif font-bold text-luxury-gold-bright">
                         {maskWeight(p.netWeight, 3, "g")}
                         <span className="block text-[9px] font-sans font-normal text-luxury-muted">
-                          (Gross: {maskWeight(p.grossWeight, 3, "g")})
+                          Gross: {maskWeight(p.grossWeight, 3, "g")}
+                          {(p.deductionsWeight || 0) > 0 ? ` • Ded: ${maskWeight(p.deductionsWeight, 3, "g")}` : ""}
                         </span>
                       </td>
                       <td className="px-4 py-3 text-right text-white/90 font-mono">
@@ -543,6 +573,14 @@ export default function UsedMetalPage() {
                       </td>
                       <td className="px-4 py-3 text-center">
                         <div className="flex items-center justify-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setViewPurchase(p)}
+                            title="View full record details"
+                            className="rounded-lg border border-white/15 bg-white/[0.04] p-1.5 text-luxury-gold-champagne hover:bg-luxury-gold/15 hover:border-luxury-gold/40 transition"
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                          </button>
                           {p.isConvertedToInventory ? (
                             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-400">
                               <ShieldCheck className="h-3.5 w-3.5" />
@@ -870,6 +908,128 @@ export default function UsedMetalPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 3: FULL RECORD DETAILS */}
+      {viewPurchase && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
+          <div className="relative w-full max-w-xl rounded-2xl border border-luxury-gold/30 bg-luxury-graphite text-white shadow-2xl p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
+              <div>
+                <h3 className="font-serif text-lg font-bold text-white flex items-center gap-2">
+                  <span>Used Metal Voucher Details</span>
+                  <span className="font-mono text-xs px-2 py-0.5 rounded bg-luxury-gold/20 text-luxury-gold border border-luxury-gold/30">
+                    {viewPurchase.transactionNumber}
+                  </span>
+                </h3>
+                <p className="text-xs text-luxury-muted mt-0.5">
+                  {viewPurchase.sourceType === "sale_exchange" && viewPurchase.sourceSaleNumber
+                    ? `Received via Old Metal Exchange in Sale ${viewPurchase.sourceSaleNumber}`
+                    : "Direct Counter Used Metal Purchase"}
+                </p>
+              </div>
+              <button onClick={() => setViewPurchase(null)}>
+                <X className="h-5 w-5 text-luxury-muted hover:text-white" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+              <div className="rounded-xl border border-white/[0.08] bg-black/40 p-3">
+                <span className="text-[10px] uppercase text-luxury-muted block">Date</span>
+                <p className="font-semibold text-white mt-0.5">
+                  {new Date(viewPurchase.date).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}
+                </p>
+              </div>
+              <div className="rounded-xl border border-white/[0.08] bg-black/40 p-3">
+                <span className="text-[10px] uppercase text-luxury-muted block">Metal &amp; Purity</span>
+                <p className="font-bold text-luxury-gold mt-0.5 uppercase">
+                  {viewPurchase.metalType} • {viewPurchase.purity}
+                </p>
+              </div>
+              <div className="rounded-xl border border-white/[0.08] bg-black/40 p-3">
+                <span className="text-[10px] uppercase text-luxury-muted block">Status</span>
+                <p className="font-bold text-emerald-400 mt-0.5 uppercase">{viewPurchase.paymentStatus.replace("_", " ")}</p>
+              </div>
+
+              <div className="rounded-xl border border-white/[0.08] bg-black/40 p-3 sm:col-span-2">
+                <span className="text-[10px] uppercase text-luxury-muted block">Customer / Seller</span>
+                <p className="font-bold text-white mt-0.5">{viewPurchase.sellerName}</p>
+                <p className="text-[11px] font-mono text-luxury-gold-champagne">
+                  {viewPurchase.sellerPhone || "No phone"} {viewPurchase.sellerAddress ? `• ${viewPurchase.sellerAddress}` : ""}
+                </p>
+              </div>
+              <div className="rounded-xl border border-white/[0.08] bg-black/40 p-3">
+                <span className="text-[10px] uppercase text-luxury-muted block">Payment Mode</span>
+                <p className="font-semibold text-white mt-0.5 uppercase">
+                  {viewPurchase.sourceType === "sale_exchange" ? "Trade-In Adjusted" : viewPurchase.paymentMethod.replace("_", " ")}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-white/[0.08] bg-black/40 p-3">
+                <span className="text-[10px] uppercase text-luxury-muted block">Gross Weight</span>
+                <p className="font-mono font-bold text-white mt-0.5">{maskWeight(viewPurchase.grossWeight, 3, "g")}</p>
+              </div>
+              <div className="rounded-xl border border-white/[0.08] bg-black/40 p-3">
+                <span className="text-[10px] uppercase text-luxury-muted block">Deductions Wt</span>
+                <p className="font-mono font-bold text-rose-400 mt-0.5">{maskWeight(viewPurchase.deductionsWeight || 0, 3, "g")}</p>
+              </div>
+              <div className="rounded-xl border border-luxury-gold/30 bg-luxury-gold/10 p-3">
+                <span className="text-[10px] uppercase text-luxury-gold-champagne block">Net Weight</span>
+                <p className="font-mono font-bold text-luxury-gold-bright mt-0.5">{maskWeight(viewPurchase.netWeight, 3, "g")}</p>
+              </div>
+
+              <div className="rounded-xl border border-white/[0.08] bg-black/40 p-3">
+                <span className="text-[10px] uppercase text-luxury-muted block">Rate / g</span>
+                <p className="font-mono font-semibold text-white mt-0.5">{maskINR(viewPurchase.ratePerGramRupees)}</p>
+              </div>
+              <div className="rounded-xl border border-white/[0.08] bg-black/40 p-3">
+                <span className="text-[10px] uppercase text-luxury-muted block">Agreed Credit / Cost</span>
+                <p className="font-mono font-bold text-emerald-400 mt-0.5">{maskINR(viewPurchase.finalAgreedCostRupees)}</p>
+              </div>
+              <div className="rounded-xl border border-white/[0.08] bg-black/40 p-3">
+                <span className="text-[10px] uppercase text-luxury-muted block">Settled / Paid</span>
+                <p className="font-mono font-semibold text-white mt-0.5">{maskINR(viewPurchase.amountPaidRupees)}</p>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-white/[0.08] bg-black/40 p-3 text-xs space-y-1.5">
+              <div>
+                <span className="text-[10px] uppercase text-luxury-muted block">Item Description</span>
+                <p className="font-semibold text-white">{viewPurchase.itemDescription}</p>
+              </div>
+              {viewPurchase.differenceReason && (
+                <div>
+                  <span className="text-[10px] uppercase text-luxury-muted block">Valuation / Deduction Note</span>
+                  <p className="text-white/90">{viewPurchase.differenceReason}</p>
+                </div>
+              )}
+              {viewPurchase.notes && (
+                <div>
+                  <span className="text-[10px] uppercase text-luxury-muted block">Audit Remarks</span>
+                  <p className="text-white/80">{viewPurchase.notes}</p>
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-white/[0.08]">
+              {viewPurchase.sourceType === "sale_exchange" && (
+                <Link
+                  href="/sales"
+                  className="rounded-xl border border-teal-500/40 bg-teal-500/15 px-4 py-2 text-xs font-bold text-teal-300 hover:bg-teal-500/25"
+                >
+                  View in Sales Ledger
+                </Link>
+              )}
+              <button
+                type="button"
+                onClick={() => setViewPurchase(null)}
+                className="rounded-xl bg-luxury-gold px-5 py-2 text-xs font-bold text-black hover:bg-luxury-gold-bright transition"
+              >
+                Close
+              </button>
+            </div>
           </div>
         </div>
       )}

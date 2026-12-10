@@ -251,20 +251,25 @@ export async function GET(req: NextRequest, { params }: { params: { type: string
       rows = purchases.map((p: any) => ({
         "Voucher No": p.transactionNumber || "",
         "Date": p.date ? new Date(p.date).toLocaleDateString("en-IN") : "",
+        "Source": p.sourceType === "sale_exchange" && p.sourceSaleNumber ? `Sale Exchange (${p.sourceSaleNumber})` : "Direct Purchase",
         "Metal": (p.metalType || "").toUpperCase(),
         "Seller Name": p.sellerName || "",
         "Seller Mobile": p.sellerPhone || "",
+        "Seller Address": p.sellerAddress || "",
         "Item Description": p.itemDescription || "",
         "Purity": p.purity || "",
         "Gross Wt (g)": p.grossWeight || 0,
         "Deduction Wt (g)": p.deductionsWeight || 0,
         "Net Wt (g)": p.netWeight || 0,
         "Rate/g (INR)": (p.ratePerGramPaise || 0) / 100,
+        "Calculated Value (INR)": (p.calculatedValuePaise || 0) / 100,
         "Agreed Total (INR)": (p.finalAgreedCostPaise || 0) / 100,
         "Amount Paid (INR)": (p.amountPaidPaise || 0) / 100,
         "Balance Payable (INR)": (p.remainingPayablePaise || 0) / 100,
+        "Payment Method": (p.paymentMethod || "other").toUpperCase(),
         "Payment Status": (p.paymentStatus || "").toUpperCase(),
         "Converted to Stock": p.isConvertedToInventory ? "YES" : "NO",
+        "Notes / Remarks": p.notes || p.differenceReason || "",
       }));
     } else if (type === "stocktake" || type === "monthly-stock") {
       sheetName = "Stock Audit Checklist";
