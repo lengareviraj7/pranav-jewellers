@@ -846,8 +846,8 @@ export default function InventoryManager({
       0
     );
 
-    if (totalTransactionAmount + totalExchangeCredit <= 0) {
-      alert("Please enter at least Cash Received, Online payment, Advance payment, Udhari, or Old Metal Exchange value.");
+    if (totalTransactionAmount + totalExchangeCredit <= 0 && compiledExchange.length === 0) {
+      alert("Please enter Cash Received, Online payment, Advance payment, Udhari, or Old Metal Exchange details.");
       return;
     }
 
